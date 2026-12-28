@@ -78,6 +78,10 @@ type Category struct {
 	MaxResultsPerQuery int       `json:"max_results_per_query"`
 	MaxItems           int       `json:"max_items"`
 	MaxFetches         int       `json:"max_fetches"`
+	PreferredDomains   []string  `json:"preferred_domains"`
+	ExcludeDomains     []string  `json:"exclude_domains"`
+	Languages          []string  `json:"languages"`
+	SearchTopic        string    `json:"search_topic"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
@@ -241,6 +245,8 @@ type Candidate struct {
 	Provider         string          `json:"provider"`
 	Score            *float64        `json:"score,omitempty"`
 	Authority        *int            `json:"authority,omitempty"`
+	RRFScore         float64         `json:"rrf_score"`
+	HitCount         int             `json:"hit_count"`
 	Raw              json.RawMessage `json:"-"`
 	FetchSelected    bool            `json:"fetch_selected"`
 	FetchStatus      string          `json:"fetch_status"`
@@ -357,4 +363,20 @@ type ScopeSearchStat struct {
 	Failed     int    `json:"failed"`
 	Candidates int    `json:"candidates"`
 	LastError  string `json:"last_error,omitempty"`
+}
+
+type RecentEventRef struct {
+	Title    string `json:"title"`
+	EventKey string `json:"event_key"`
+}
+
+type RunSearchScope struct {
+	RunID       string          `json:"run_id"`
+	ScopeKey    string          `json:"scope_key"`
+	SectionKind string          `json:"section_kind"`
+	FollowRunID string          `json:"follow_run_id,omitempty"`
+	Status      string          `json:"status"`
+	Summary     json.RawMessage `json:"summary"`
+	StartedAt   time.Time       `json:"started_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 }

@@ -67,8 +67,11 @@ func (c *Client) Model() string {
 }
 
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string     `json:"role"`
+	Content          string     `json:"content,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
 }
 
 type chatRequest struct {
@@ -78,12 +81,29 @@ type chatRequest struct {
 	Temperature float64
 	MaxTokens   int
 	JSON        bool
+	Tools       []ToolSpec
+	ToolChoice  string
 }
 
 func (c *Client) chat(ctx context.Context, req chatRequest) (string, error) {
+	res, err := c.doChat(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return res.Content, nil
+}
+
+type chatResponse struct {
+	Content          string
+	ReasoningContent string
+	ToolCalls        []ToolCall
+	FinishReason     string
+}
+
+func (c *Client) doChat(ctx context.Context, req chatRequest) (chatResponse, error) {
 	apiKey := c.currentAPIKey()
 	if apiKey == "" {
-		return "", errors.New("DEEPSEEK_API_KEY is not configured")
+		return chatResponse{}, errors.New("DEEPSEEK_API_KEY is not configured")
 	}
 	body := map[string]any{
 		"model":       c.model,
@@ -94,19 +114,25 @@ func (c *Client) chat(ctx context.Context, req chatRequest) (string, error) {
 	if req.MaxTokens > 0 {
 		body["max_tokens"] = req.MaxTokens
 	}
-	if req.JSON {
+	if len(req.Tools) > 0 {
+		body["tools"] = req.Tools
+		if req.ToolChoice != "" {
+			body["tool_choice"] = req.ToolChoice
+		}
+	}
+	if req.JSON && len(req.Tools) == 0 {
 		body["response_format"] = map[string]string{"type": "json_object"}
 	}
 	reqBytes, _ := json.Marshal(body)
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return chatResponse{}, err
 		}
 		start := time.Now()
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(reqBytes))
 		if err != nil {
-			return "", err
+			return chatResponse{}, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "application/json")
@@ -121,7 +147,7 @@ func (c *Client) chat(ctx context.Context, req chatRequest) (string, error) {
 				break
 			}
 			if !sleepBackoff(ctx, attempt) {
-				return "", ctx.Err()
+				return chatResponse{}, ctx.Err()
 			}
 			continue
 		}
@@ -145,14 +171,16 @@ func (c *Client) chat(ctx context.Context, req chatRequest) (string, error) {
 				break
 			}
 			if !sleepMaybeRetryAfter(ctx, apiErr.RetryAfter, attempt) {
-				return "", ctx.Err()
+				return chatResponse{}, ctx.Err()
 			}
 			continue
 		}
 		var parsed struct {
 			Choices []struct {
 				Message struct {
-					Content string `json:"content"`
+					Content          string     `json:"content"`
+					ReasoningContent string     `json:"reasoning_content"`
+					ToolCalls        []ToolCall `json:"tool_calls"`
 				} `json:"message"`
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
@@ -168,11 +196,8 @@ func (c *Client) chat(ctx context.Context, req chatRequest) (string, error) {
 			apiErr := &provider.APIError{Provider: "deepseek", Operation: req.Operation, HTTPStatus: resp.StatusCode, Code: "decode_error", Message: textclean.TruncateBytes("invalid chat response", 500), Retryable: true}
 			c.record(ctx, req, reqBytes, responseBody, resp.StatusCode, latency, false, 0, apiErr.Code, apiErr.Message)
 			lastErr = apiErr
-			if attempt == 3 {
+			if attempt == 3 || !sleepBackoff(ctx, attempt) {
 				break
-			}
-			if !sleepBackoff(ctx, attempt) {
-				return "", ctx.Err()
 			}
 			continue
 		}
@@ -188,24 +213,25 @@ func (c *Client) chat(ctx context.Context, req chatRequest) (string, error) {
 			lastErr = apiErr
 			break
 		}
-		content := strings.TrimSpace(parsed.Choices[0].Message.Content)
-		if parsed.Choices[0].FinishReason == "length" {
+		choice := parsed.Choices[0]
+		content := strings.TrimSpace(choice.Message.Content)
+		if choice.FinishReason == "length" {
 			apiErr := &provider.APIError{Provider: "deepseek", Operation: req.Operation, HTTPStatus: resp.StatusCode, Code: "output_truncated", Message: "model output reached the token limit"}
 			c.record(ctx, req, reqBytes, responseBody, resp.StatusCode, latency, false, parsed.Usage.TotalTokens, apiErr.Code, apiErr.Message)
-			return "", apiErr
+			return chatResponse{}, apiErr
 		}
-		if content == "" {
+		if content == "" && len(choice.Message.ToolCalls) == 0 {
 			apiErr := &provider.APIError{Provider: "deepseek", Operation: req.Operation, HTTPStatus: resp.StatusCode, Code: "empty_content", Message: "model returned empty content"}
 			c.record(ctx, req, reqBytes, responseBody, resp.StatusCode, latency, false, parsed.Usage.TotalTokens, apiErr.Code, apiErr.Message)
-			return "", apiErr
+			return chatResponse{}, apiErr
 		}
 		c.record(ctx, req, reqBytes, responseBody, resp.StatusCode, latency, true, parsed.Usage.TotalTokens, "", "")
-		return content, nil
+		return chatResponse{Content: content, ReasoningContent: choice.Message.ReasoningContent, ToolCalls: choice.Message.ToolCalls, FinishReason: choice.FinishReason}, nil
 	}
 	if lastErr == nil {
 		lastErr = errors.New("model call failed")
 	}
-	return "", lastErr
+	return chatResponse{}, lastErr
 }
 
 func (c *Client) record(ctx context.Context, req chatRequest, reqBytes, responseBody []byte, status, latency int, success bool, units int64, code, message string) {

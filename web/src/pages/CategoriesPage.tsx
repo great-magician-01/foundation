@@ -4,7 +4,7 @@ import { errorMessage } from '../api'
 import { CategoryEditDialog } from '../components/CategoryEditDialog'
 import { ScheduleDialog } from '../components/ScheduleDialog'
 import { Badge, ErrorState, LoadingState } from '../components/ui'
-import { cronDescription, formatDateCN, nextRunLabel } from '../lib/format'
+import { cronDescription, formatDateCN, nextRunLabel, searchTopicLabel } from '../lib/format'
 import { useCategories, useDashboard } from '../lib/queries'
 import type { Category } from '../types'
 
@@ -45,17 +45,21 @@ export function CategoriesPage() {
                 </div>
                 <button type="button" className="btn btn-sm shrink-0" onClick={() => setEditing(category)}><Edit3 size={12} />编辑</button>
               </div>
-              <p className="mt-4 text-xs leading-6 text-slate-600">{category.description ? '该分类在每日任务中会按以下关注方向生成搜索计划，再由 AI 筛选、归并并整理为简报与详细内容。' : '尚未填写说明。'}</p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {category.focus_areas.map((area) => <span key={area} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] text-slate-600">{area}</span>)}
-              </div>
-              <div className="mt-4 border-t border-line">
-                <div className="flex items-center justify-between border-b border-line py-2.5 text-[11px]"><span className="text-muted">每次查询上限</span><strong className="font-semibold text-slate-700">{category.max_queries} 组</strong></div>
-                <div className="flex items-center justify-between border-b border-line py-2.5 text-[11px]"><span className="text-muted">单次查询结果数</span><strong className="font-semibold text-slate-700">{category.max_results_per_query} 条</strong></div>
-                <div className="flex items-center justify-between border-b border-line py-2.5 text-[11px]"><span className="text-muted">入选事件上限</span><strong className="font-semibold text-slate-700">{category.max_items} 条</strong></div>
-                <div className="flex items-center justify-between py-2.5 text-[11px]"><span className="text-muted">正文抓取上限</span><strong className="font-semibold text-slate-700">{category.max_fetches} 篇</strong></div>
-              </div>
-            </section>
+              	              <p className="mt-4 text-xs leading-6 text-slate-600">普通分类由 AI 通过搜索与试读工具多轮自主检索、补漏，再按事件聚类去重并分两阶段生成简报与详情。</p>
+	              <div className="mt-3 flex flex-wrap gap-1.5">
+	                {category.focus_areas.map((area) => <span key={area} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] text-slate-600">{area}</span>)}
+	              </div>
+	              <div className="mt-4 border-t border-line">
+	                <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">检索模式</span><strong className="font-semibold text-slate-700">{searchTopicLabel(category.search_topic)}</strong></div>
+	                <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">目标检索语言</span><strong className="font-semibold text-slate-700">{(category.languages ?? []).join(' / ') || '默认'}</strong></div>
+	                <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">优先一手域名</span><strong className="font-semibold text-slate-700">{(category.preferred_domains ?? []).length} 个</strong></div>
+	                {(category.exclude_domains ?? []).length > 0 && <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">排除域名</span><strong className="font-semibold text-slate-700">{(category.exclude_domains ?? []).length} 个</strong></div>}
+	                <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">搜索查询预算</span><strong className="font-semibold text-slate-700">{category.max_queries} 次</strong></div>
+	                <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">单次查询结果数</span><strong className="font-semibold text-slate-700">{category.max_results_per_query} 条</strong></div>
+	                <div className="flex items-center justify-between border-b border-line py-2 text-[11px]"><span className="text-muted">入选事件上限</span><strong className="font-semibold text-slate-700">{category.max_items} 条</strong></div>
+	                <div className="flex items-center justify-between py-2 text-[11px]"><span className="text-muted">正文抓取上限</span><strong className="font-semibold text-slate-700">{category.max_fetches} 篇</strong></div>
+	              </div>
+	            </section>
           )
         })}
       </div>

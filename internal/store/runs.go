@@ -178,6 +178,30 @@ func (s *Store) RequeueFailedRun(ctx context.Context, editionDate string) (*mode
 			AND EXISTS (SELECT 1 FROM run_sections WHERE run_id = $1::uuid AND status = 'failed')`, r.ID); err != nil {
 		return nil, err
 	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE run_stages SET status = 'pending', finished_at = NULL, error_summary = '', updated_at = now()
+		WHERE run_id = $1::uuid AND stage = 'fetch' AND status <> 'pending'`, r.ID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE run_stages SET status = 'pending', finished_at = NULL, error_summary = '', updated_at = now()
+		WHERE run_id = $1::uuid AND stage = 'save' AND status = 'completed'`, r.ID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE run_stages SET status = 'pending', finished_at = NULL, error_summary = '', updated_at = now()
+		WHERE run_id = $1::uuid AND stage = 'search' AND status = 'completed'
+			AND EXISTS (SELECT 1 FROM run_queries WHERE run_id = $1::uuid AND status = 'failed')`, r.ID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM run_search_scopes rs
+		WHERE rs.run_id = $1::uuid AND NOT EXISTS (
+			SELECT 1 FROM run_candidates c
+			WHERE c.run_id = rs.run_id AND c.section_kind = rs.section_kind AND c.follow_run_id = rs.follow_run_id
+		)`, r.ID); err != nil {
+		return nil, err
+	}
 	// Failed follow results that were never queued for ack may be regenerated without repeating search/fetch.
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM run_sections rs

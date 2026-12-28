@@ -243,6 +243,7 @@ func (r *Runner) runGenerateStage(ctx context.Context, run *model.DailyRun) erro
 		byScope[key] = append(byScope[key], c)
 	}
 	succeeded, failed := 0, 0
+	byCatGen := map[string]any{}
 	for _, cat := range cats {
 		if !cat.Enabled {
 			continue
@@ -256,19 +257,38 @@ func (r *Runner) runGenerateStage(ctx context.Context, run *model.DailyRun) erro
 		}
 		if existing != nil && existing.Status == "completed" {
 			succeeded++
+			byCatGen[cat.ID] = summarizeSavedCategoryStat(cat.Name, existing)
 			continue
 		}
-		if err := r.generateCategorySection(ctx, run, cat, byScope[cat.ID+"|"], stats[cat.ID+"|"]); err != nil {
+		catStat, genErr := r.generateCategorySection(ctx, run, cat, byScope[cat.ID+"|"], stats[cat.ID+"|"])
+		if catStat != nil {
+			byCatGen[cat.ID] = catStat
+		}
+		if genErr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			r.logRun(ctx, run.ID, "warn", "分类整理失败", "category", cat.Name, "error", err.Error())
-			if saveErr := r.saveFailedSection(ctx, run.ID, cat.ID, cat.ID, "", "分类整理失败："+err.Error()); saveErr != nil {
+			r.logRun(ctx, run.ID, "warn", "分类整理失败", "category", cat.Name, "error", genErr.Error())
+			if saveErr := r.saveFailedSection(ctx, run.ID, cat.ID, cat.ID, "", "分类整理失败："+genErr.Error()); saveErr != nil {
 				return saveErr
 			}
 		}
-		if sec, gerr := r.store.GetRunSection(ctx, run.ID, cat.ID); gerr == nil && sec != nil && sec.Status == "completed" {
-			succeeded++
+		if sec, gerr := r.store.GetRunSection(ctx, run.ID, cat.ID); gerr == nil && sec != nil {
+			m, ok := byCatGen[cat.ID].(map[string]any)
+			if !ok {
+				m = map[string]any{"label": cat.Name}
+				byCatGen[cat.ID] = m
+			}
+			var secPayload model.GeneratedSection
+			if json.Unmarshal(sec.Payload, &secPayload) == nil {
+				m["published_items"] = len(secPayload.Items)
+				m["section_status"] = secPayload.Status
+			}
+			if sec.Status == "completed" {
+				succeeded++
+			} else {
+				failed++
+			}
 		} else {
 			failed++
 		}
@@ -363,53 +383,10 @@ func (r *Runner) runGenerateStage(ctx context.Context, run *model.DailyRun) erro
 		r.logRun(ctx, run.ID, "warn", fmt.Sprintf("AI 整理完成：成功 %d 项，失败 %d 项", succeeded, failed), "succeeded", succeeded, "failed", failed)
 		return nil
 	}
-	if err := r.store.CompleteStage(ctx, run.ID, model.StageGen, map[string]any{"succeeded": succeeded, "failed": failed}); err != nil {
+	if err := r.store.CompleteStage(ctx, run.ID, model.StageGen, map[string]any{"succeeded": succeeded, "failed": failed, "by_category": byCatGen}); err != nil {
 		return err
 	}
 	r.logRun(ctx, run.ID, "info", fmt.Sprintf("AI 整理完成：成功 %d 项，失败 %d 项", succeeded, failed), "succeeded", succeeded, "failed", failed)
-	return nil
-}
-
-func (r *Runner) generateCategorySection(ctx context.Context, run *model.DailyRun, cat model.Category, candidates []model.Candidate, stat model.ScopeSearchStat) error {
-	if len(candidates) == 0 {
-		if stat.Completed == 0 && stat.Failed > 0 {
-			return fmt.Errorf("所有搜索查询均失败：%s", stat.LastError)
-		}
-		if stat.Completed == 0 && stat.Failed == 0 {
-			return errors.New("未生成搜索查询")
-		}
-		return errors.New("未检索到候选内容")
-	}
-	evidence, byRef, err := r.buildEvidence(ctx, candidates, 20, 2200, 36000)
-	if err != nil {
-		return err
-	}
-	if len(evidence) == 0 {
-		return errors.New("候选内容缺少可用证据")
-	}
-	aiSection, err := r.ai.GenerateSection(ctx, ai.SectionPromptInput{RunID: run.ID, Kind: cat.ID, Label: cat.Name, Date: run.EditionDate, MaxItems: cat.MaxItems, Evidence: evidence})
-	if err != nil {
-		return err
-	}
-	section, dropped := convertAISection(aiSection, byRef, cat.ID, nil, cat.MaxItems)
-	if section.Status == model.SectionFailed || len(section.Items) == 0 {
-		errMsg := firstNonEmptyText(section.ErrorSummary, "模型未返回可验证的新闻条目")
-		if dropped > 0 && section.ErrorSummary == "" {
-			errMsg = fmt.Sprintf("过滤 %d 条无效模型输出后没有可发布内容", dropped)
-		}
-		return errors.New(errMsg)
-	}
-	payload, _ := json.Marshal(section)
-	if err := r.store.SaveRunSection(ctx, model.RunSection{RunID: run.ID, SectionKey: cat.ID, Kind: cat.ID, Status: "completed", Payload: payload, ErrorSummary: section.ErrorSummary}); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	r.logRun(ctx, run.ID, "info", fmt.Sprintf("%s 已生成 %d 条事件", cat.Name, len(section.Items)), "category", cat.ID, "items", len(section.Items))
-	if section.Status == model.SectionPartial {
-		r.logRun(ctx, run.ID, "warn", section.ErrorSummary, "category", cat.ID)
-	}
 	return nil
 }
 

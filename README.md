@@ -7,10 +7,15 @@ Foundation 是部署在本地 NAS 的个人新闻生产端，负责搜索、正�
 ## 已实现能力
 
 - 每日定时任务与手动运行/补跑，支持漏跑补执行和中断后阶段续跑。
-- Tavily 优先搜索与正文提取；额度耗尽或有限重试失败后切换 DeepSeek 独立 Search/Fetch API。
-- DeepSeek 生成搜索计划、分类简报、事件详细整理和关注追踪结果。
+- Tavily 优先搜索与正文提取；额度耗尽或有限重试失败后切换 DeepSeek 独立 Search/Fetch API；单个页面在 Tavily 抓取 404 无正文时也支持按 URL 降级 DeepSeek Fetch。
+- **AI 工具循环检索（路线 A）**：普通分类由 DeepSeek 通过标准 Function Calling 多轮调用后端提供的 `search_web`、`fetch_page` 工具自主检索、换语言/域名补漏并试读重点页面；工具底层仍走统一搜索路由与预算限制，工具循环异常或未发起检索时该分类自动退回本地多语言模板查询。
+- **搜索参数与时间窗结构化**：不再依赖把完整日期写进查询字符串。后端传递精确回看窗口（供应商预过滤日期向两侧各放宽 1 天，本地再做精确窗口过滤），Tavily 固定请求 `include_published_date: true`、支持按场景选择 `news`/`general` topic、语言加权与域名 `prefer`/`restrict`；DeepSeek Search 由后端安全拼接 `after:`/`before:`/`site:` 与 `ori_question`。
+- **日期解析与上限保护**：支持 RFC3339、Tavily 官方 RFC1123 格式以及业务时区下的无时区时间；无发布时间的候选保留参与召回但排序降权。单次结果数对 Tavily 自动钳制到 ≤20、DeepSeek 钳制到 ≤50，避免调大参数触发 400/422 且不降级的问题。
+- **跨供应商 RRF 与事件聚类**：候选按查询内名次计算 RRF 贡献并叠加多查询命中，URL 冲突时累加 RRF、累加命中数并保留最高分而非首见锁死；抓取前做锚点感知的标题事件聚类与域名软配额，把抓取预算分给更多独立事件而非同一新闻的多篇转载。
+- **两阶段事件整理**：第一阶段基于全量聚类后的候选卡片（含标题/摘要/发布时间，硬上限最高 90 张，不再只看前 20 条证据）结合分类说明、关注方向与近期已报道事件做事件归并和跨天去重；第二阶段按小批次（4 条一组）生成详情，截断或解析失败自动二分批次并对漏项做一轮成对补漏，引用与 URL 经白名单校验。
+- **召回漏斗与发现事件池**：运行详情页展示「原始返回 → 去重候选 → 正文/摘要 → 发现独立事件 → 发布条目」漏斗与每个分类的检索方式；第一阶段发现的全部独立事件列表可在本地查看，同时保持云端 `EditionPayload` v1 契约不变。
 - URL 规范化与去重、原始响应/正文留存、引用校验与安全过滤。
-- AI、ACG 两个内置分类，可在控制台调整关注方向、启用状态和搜索预算。
+- AI、ACG 两个内置分类，可在控制台调整关注方向、检索语言、优先/排除域名、检索模式、启用状态和各项预算。
 - 云端 outbox：上传草稿 → 发布版本 → 确认关注结果，按阶段重试。
 - 基于 PostgreSQL 的版本化新闻包、来源归档、关注任务和运行日志。
 - Go 后端内嵌 React 控制台，只使用 GET/POST API。
@@ -97,20 +102,39 @@ docker compose logs -f foundation
 - 配置云端前生成并仅保存在本地的旧版本不会自动补传；保存配置后的新运行或手动补跑才会进入同步队列。
 - `DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`TAVILY_BASE_URL` 仍由环境变量提供，修改后需要重启服务。
 
+## 分类检索与召回配置
+
+普通分类（`ai`、`acg`）在数据库 `categories` 表中保存检索策略，控制台「新闻分类 → 编辑」可视化修改（或直接调用 `POST /api/categories/update`）：
+
+| 字段 | 说明与默认值 |
+| --- | --- |
+| `focus_areas` | 关注方向（1-20 个）。迁移 `000004` 在旧默认 5 项完全未改动时升级为 8 项更细粒度方向；已自定义的方向不被覆盖 |
+| `languages` | 目标检索语言代码列表（如 `zh`、`en`、`ja`）。AI 默认 `["zh","en"]`，ACG 默认 `["ja","zh","en"]`。提示模型用对应语言检索一手来源，Tavily 同时做语言加权（不做严格语言硬过滤以免误杀双语页） |
+| `preferred_domains` | 优先官方/一手域名（最多 50 个，纯域名）。作为候选 RRF 加权及给 AI 的定向参考域名；AI 工具参数中默认 `prefer` 模式，不会把全网结果硬排除 |
+| `exclude_domains` | 排除的低质/聚合域名（最多 50 个）。同时传给 Tavily `exclude_domains` 并在本地入库前做域名后缀匹配过滤，对 DeepSeek 降级结果同样生效 |
+| `search_topic` | `mixed`（默认，AI 可按快讯选 `news`、官方/作品选 `general`，兜底查询交替使用）、`news`（强制 news）、`general`（强制 general）。Tavily `news` 偏主流媒体快讯且自带发布时间，`country` 等参数仅在 general 可用，因此不一刀切 |
+| `max_queries` | 每个普通分类的 `search_web` 搜索次数硬预算（1-20，默认由 5 提升至 10；本地兜底模板查询数也受其约束）。划词关注任务不使用该工具循环预算 |
+| `max_results_per_query` | 单次查询结果数（1-50，默认由 10 提升至 15）。Tavily 官方单次上限 20，后端自动按 20 请求；DeepSeek 上限 50 |
+| `max_items` | 最终简报发布的入选事件上限（1-50，默认 12）。第一阶段仍会对最多约 90 张候选卡片做全量归并筛选，超出 `max_items` 的其他已发现独立事件在运行详情「发现事件池」中可见；输出 Token 与分批详情会随配置自动扩展 |
+| `max_fetches` | 正文抓取预算（0-100，默认由 20 提升至 30）。工具循环中试读的页面会计入该预算并复用已抓正文，剩余额度按事件簇与域名多样性分配 |
+
+数据库迁移 `000004_search_recall` 还会新增 `run_candidates.rrf_score`/`hit_count` 和按 scope 记录检索进度与统计的 `run_search_scopes` 表（用于工具循环检索的中断续跑与漏斗展示）。启动时自动执行迁移；请使用重新编译后的二进制运行，避免旧二进制在不兼容 schema 上运行。
+
 ## 调度与恢复
 
 - 使用 cron 调度，时区固定为 `TZ`；定时表达式要求每天最多一次（5 段且分钟/小时为固定值），数据库已安装 cron 后仍会在周期检查中自愈对齐 DB 最新设置；若数据库中遗留了不兼容的旧 cron 表达式，启动/周期检查会自动回退并落库为安全的 `0 7 * * *` 而不会导致启动失败；同一时刻只允许一个每日任务执行（进程内串行 + PostgreSQL advisory lock + 全局 active 唯一索引）。
 - 运行状态：`pending → running → succeeded / partial / failed`；每个阶段写入 `run_stages` 与 `run_logs`。
 - 进程重启后，`pending/running` 的任务会从尚未完成的阶段继续；已保存的查询、候选、正文、分类结果不会重复请求。
-- 运行启动时通过 Tavily `/usage` 检查额度；额度耗尽后本轮剩余查询自动切到 DeepSeek。普通 `429` 先有限重试，`400` 不降级，`5xx`/网络错误重试后降级。
+- 运行启动时通过 Tavily `/usage` 检查额度；额度耗尽后本轮剩余查询自动切到 DeepSeek。普通 `429` 先有限重试，`400` 参数错误不降级（单次 `max_results` 已按供应商上限钳制，避免参数超限），`5xx`/网络错误重试后降级。Tavily Extract 对单个 URL 返回 404 无正文时会尝试 DeepSeek Fetch，但不会因此全局禁用 Tavily。
 - 数据库层全局同时只允许一个 active（`pending/running`）运行；并发手动运行或补跑冲突返回 `409`。
-- 进程重启后，`pending/running` 的任务从尚未完成的阶段继续；已完成的查询、候选、抓取正文和成功分区不会重复请求，失败的分区生成会单独重试（模型文本非法 JSON 也有有界重试）。
+- 进程重启后，`pending/running` 的任务从尚未完成的阶段继续；普通分类工具循环按 scope 记录完成状态与统计，已完成 scope 不重复调用模型/搜索，单个已完成查询哈希也会跳过；未完成的查询、未抓取的候选与失败的分区生成会单独重试。
+- 手动重跑从未持久化过版本行的失败任务（`RequeueFailedRun`）时，除重置 running 阶段外，还会重置残留的 `fetch` 完成态、旧异常遗留的 `save=completed` 状态、含失败查询的 `search` 完成态以及零候选的检索 scope 记录，避免补跑跳过正文抓取或漏搜失败查询；已成功的单条查询和已抓正文仍被复用。
 - 手动重跑一个**尚未保存任何版本**的 `failed` 运行（如超时或数据库瞬断）会复用原 `run_id` 与 `generation_id` 重新入队，直接复用已保存的搜索/正文和已完成分区；已保存版本的日期重跑则生成新的 `generation_id`。
 - 只有 `succeeded`/`partial` 的结果会落版本并入队云端上传；整体 `failed`（无有效条目）的运行只记录本地失败状态，不覆盖本地或云端已有版本。版本按同一 `edition_date` 的单调 `version_no` 防回退，退避后晚到的旧版本 publish 会被跳过（标记 `skipped`），不会把当前发布指针改回旧版本。
 - 版本写入、`CompleteStage(save)`、run 终态与 upload outbox 入队在同一个数据库事务内提交。outbox 严格按 upload 成功→入队 publish→publish 成功→入队 follow_ack 的链条推进；云端不可用时只重试同步消息，不重新搜索或调用模型。
 - outbox 的 `sending` 消息有租约超时恢复，批内回写失败或取消会立即退回待发送（短延迟后重试），状态回写带认领状态与 `attempts` 守卫。若 upload/publish 永久失败，未确认的关注任务 `ack_status` 会收敛为 `failed` 供界面重试。
 - 云端按至少一次契约重投同一 `follow_run_id` 时，若本地已生成过结果则复用该结果并关联到当前运行一并上传/发布后再确认，不重复付费搜索；同一日期后续重跑生成的新版本也会结转该日期已完成的关注结果，且不再对已 `acked` 的任务重复发送确认。
-- 搜索与抓取遵循 `lookback_hours` 回看窗口（相对于目标日期/当前时刻计算；无发布时间的候选保留参与排序），默认 `72` 小时。
+- 搜索与抓取遵循 `lookback_hours` 回看窗口（窗口终点为 `min(now, 目标日期次日 00:00)`、起点为终点减去 `lookback_hours`；供应商侧日期预过滤向两侧各放宽 1 天避免边界误杀，本地对有发布时间候选按精确时间过滤；无发布时间候选保留但在 RRF 排序中降权），默认 `72` 小时。规划与整理提示词中直接给出该窗口的精确 RFC3339 起止时间。
 - 服务启动时和周期检查中，会按 `NEWS_CATCHUP_MAX_DAYS` 补执行最近窗口内缺失的日期；已有失败记录的日期不会自动重复补跑，避免反复消耗额度。
 
 ## 云端内部同步契约
@@ -140,7 +164,7 @@ docker compose logs -f foundation
 | GET | `/api/integrations` | 服务配置视图（仅返回是否配置与掩码） |
 | POST | `/api/integrations/update` | 更新 DeepSeek / Tavily / 云端同步配置并立即生效 |
 | GET | `/api/categories` | 分类配置 |
-| POST | `/api/categories/update` | 更新 AI/ACG 分类配置 |
+| POST | `/api/categories/update` | 更新 AI/ACG 分类配置（支持 `preferred_domains`、`exclude_domains`、`languages`、`search_topic`；未传的新字段保留原值） |
 | GET | `/api/settings` | 调度设置 |
 | POST | `/api/settings/update` | 修改 cron、回看小时数或关注拉取上限 |
 | GET | `/api/runs` | 运行记录 |

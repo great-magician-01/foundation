@@ -72,6 +72,36 @@ func (s *Store) RecentEventTitles(ctx context.Context, kind string, limit int) (
 	return out, rows.Err()
 }
 
+func (s *Store) RecentEventRefs(ctx context.Context, kind string, limit int) ([]model.RecentEventRef, error) {
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT title, event_key FROM (
+			SELECT ei.title AS title, MAX(ei.event_key) AS event_key, MAX(ev.created_at) AS latest_at
+			FROM edition_items ei
+			JOIN edition_sections es ON es.id = ei.section_id
+			JOIN edition_versions ev ON ev.id = ei.version_id
+			WHERE es.kind = $1 AND ev.status IN ('published', 'draft', 'partial')
+			GROUP BY ei.title
+		) recent
+		ORDER BY latest_at DESC, title
+		LIMIT $2`, kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.RecentEventRef{}
+	for rows.Next() {
+		var r model.RecentEventRef
+		if err := rows.Scan(&r.Title, &r.EventKey); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) GetScopeSearchStats(ctx context.Context, runID string) (map[string]model.ScopeSearchStat, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT q.section_kind || '|' || q.follow_run_id,

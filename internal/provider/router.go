@@ -32,6 +32,7 @@ type Router struct {
 	tavilyBaseURL   string
 	deepseekBaseURL string
 	timeout         time.Duration
+	loc             *time.Location
 
 	mu             sync.Mutex
 	tavily         *TavilyClient
@@ -48,6 +49,7 @@ type RouterOptions struct {
 	Recorder        CallRecorder
 	UsageSink       UsageSink
 	Logger          *slog.Logger
+	Location        *time.Location
 	Retry           RetryPolicy
 }
 
@@ -61,6 +63,10 @@ func NewRouter(opts RouterOptions) *Router {
 	if opts.Retry.MaxDelay <= 0 {
 		opts.Retry.MaxDelay = 20 * time.Second
 	}
+	loc := opts.Location
+	if loc == nil {
+		loc = time.Local
+	}
 	r := &Router{
 		recorder:        opts.Recorder,
 		usageSink:       opts.UsageSink,
@@ -69,6 +75,7 @@ func NewRouter(opts RouterOptions) *Router {
 		tavilyBaseURL:   strings.TrimRight(opts.TavilyBaseURL, "/"),
 		deepseekBaseURL: strings.TrimRight(opts.DeepSeekBaseURL, "/"),
 		timeout:         opts.Timeout,
+		loc:             loc,
 		tavilyDisabled:  map[string]string{},
 	}
 	r.Configure(opts.TavilyAPIKey, opts.DeepSeekAPIKey)
@@ -90,6 +97,12 @@ func (r *Router) Configure(tavilyAPIKey, deepSeekAPIKey string) {
 		r.deepseek = nil
 	} else if r.deepseek == nil || r.deepseek.http.APIKey != deepSeekKey || r.deepseek.http.BaseURL != r.deepseekBaseURL {
 		r.deepseek = NewDeepSeekSearchClient(r.deepseekBaseURL, deepSeekKey, r.timeout, r.recorder)
+	}
+	if r.tavily != nil {
+		r.tavily.SetLocation(r.loc)
+	}
+	if r.deepseek != nil {
+		r.deepseek.SetLocation(r.loc)
 	}
 }
 
@@ -226,7 +239,7 @@ func (r *Router) Fetch(ctx context.Context, req FetchRequest) (FetchResponse, er
 				return out, nil
 			}
 			primaryErr = err
-			if !FallbackEligible(err) || deepseek == nil {
+			if (!FallbackEligible(err) && !isURLSpecificUnavailable(err)) || deepseek == nil {
 				return FetchResponse{}, err
 			}
 			if shouldDisableTavily(err) {

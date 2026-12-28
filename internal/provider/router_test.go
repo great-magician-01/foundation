@@ -298,21 +298,31 @@ func TestRouterDoesNotFallbackOn400(t *testing.T) {
 	}
 }
 
-func TestRouterExtract404DoesNotFallback(t *testing.T) {
+func TestRouterExtract404FallsBackPerURLWithoutDisablingTavily(t *testing.T) {
 	b := newTestBackend(t)
 	b.tavilyExtractHandler = func(w http.ResponseWriter, r *http.Request, call int) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"results": []any{}, "failed_results": []map[string]any{{"url": "https://example.com/a", "error": "not found"}}})
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"detail":{"error":"page gone"}}`))
 	}
 	r := b.router(&fakeRecorder{}, &fakeUsageSink{})
-	_, err := r.Fetch(context.Background(), FetchRequest{RunID: "run-fetch-404", URL: "https://example.com/a"})
-	if err == nil {
-		t.Fatalf("expected extract error")
+	out404, err := r.Fetch(context.Background(), FetchRequest{RunID: "run-fetch-404", URL: "https://example.com/missing"})
+	if err != nil || out404.Provider != "deepseek" {
+		t.Fatalf("expected successful deepseek per-URL fallback, out=%+v err=%v", out404, err)
 	}
-	if FallbackEligible(err) {
-		t.Fatalf("404 extraction should not fall back: %v", err)
+	if FallbackEligible(&APIError{HTTPStatus: 404}) {
+		t.Fatalf("404 FallbackEligible semantics should remain false")
 	}
 	_, _, df := b.counts()
-	if df != 0 {
-		t.Fatalf("deepseek fetch called %d times, want 0", df)
+	if df != 1 {
+		t.Fatalf("deepseek fetch called %d times, want 1 per-URL fallback", df)
+	}
+
+	// A subsequent healthy Tavily extraction must still use Tavily (Tavily must not be disabled for the run).
+	b.tavilyExtractHandler = func(w http.ResponseWriter, r *http.Request, call int) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"url": "https://example.com/other", "raw_content": "recovered body"}}})
+	}
+	out, err := r.Fetch(context.Background(), FetchRequest{RunID: "run-fetch-404", URL: "https://example.com/other"})
+	if err != nil || out.Provider != "tavily" {
+		t.Fatalf("expected tavily still enabled after URL-specific 404, out=%+v err=%v", out, err)
 	}
 }

@@ -67,9 +67,17 @@ func FallbackEligible(err error) bool {
 }
 
 type SearchRequest struct {
-	RunID      string
-	Query      string
-	MaxResults int
+	RunID          string
+	Query          string
+	MaxResults     int
+	Topic          string   // Tavily: "general" or "news"; empty uses general
+	StartDate      string   // YYYY-MM-DD provider-side pre-filter (caller passes a widened date)
+	EndDate        string   // YYYY-MM-DD provider-side pre-filter (caller passes a widened date)
+	Language       string   // Language hint/boost (e.g. zh, en, ja)
+	IncludeDomains []string // Domains to prefer or restrict to
+	DomainMode     string   // "prefer" (default) or "restrict"
+	ExcludeDomains []string
+	Goal           string // DeepSeek ori_question intent hint
 }
 
 type SearchResult struct {

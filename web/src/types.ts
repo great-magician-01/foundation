@@ -20,6 +20,10 @@ export interface Category {
   max_results_per_query: number
   max_items: number
   max_fetches: number
+  preferred_domains: string[]
+  exclude_domains: string[]
+  languages: string[]
+  search_topic: string
   updated_at: string
 }
 

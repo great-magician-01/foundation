@@ -12,6 +12,8 @@ import type { RunDetailResponse, RunStage } from '../types'
 import { useToast } from './Toast'
 import { Markdown } from './Markdown'
 import { Badge, Spinner } from './ui'
+import { buildRecallFunnelModel } from '../lib/recall'
+import { plannerModeLabel } from '../lib/format'
 
 const stageOrder = ['pull_followups', 'plan', 'search', 'fetch', 'generate', 'save']
 
@@ -29,8 +31,8 @@ function summaryText(stage: RunStage): string {
     }
   }
   if (stage.stage === 'pull_followups') add('pulled', '拉取')
-  if (stage.stage === 'plan') add('queries', '查询')
-  if (stage.stage === 'search') { add('completed', '成功'); add('failed', '失败'); add('candidates', '候选'); add('providers', '路由') }
+  if (stage.stage === 'plan') { add('queries', '计划项'); add('agent_scopes', 'AI 自主分类') }
+  if (stage.stage === 'search') { add('completed', '成功'); add('failed', '失败'); add('candidates', '去重候选'); add('raw_results', '原始返回'); add('out_of_window_skipped', '超窗剔除'); add('fallback_scopes', '兜底分类'); add('providers', '路由') }
   if (stage.stage === 'fetch') { add('selected', '入选'); add('fetched', '正文'); add('summary_only', '仅摘要') }
   if (stage.stage === 'generate') { add('succeeded', '成功'); add('failed', '失败') }
   if (stage.stage === 'save') { add('items', '事件'); add('sources', '来源'); if (s.cloud_queued === true) parts.push('已入云端队列'); else if (s.cloud_queued === false) parts.push('仅本地保存'); add('sections', '分区') }
@@ -79,6 +81,7 @@ export function RunDetailPanel({ detail, onRerun, timeZone }: { detail: RunDetai
   const orderedStages = stageOrder.map((name) => stageBy.get(name) ?? { run_id: run.id, stage: name, status: run.status === 'pending' ? 'pending' : 'pending' })
   const generatedItems = sections.reduce((n, s) => n + s.item_count, 0)
   const generatedSources = sections.reduce((n, s) => n + s.source_count, 0)
+  const funnel = buildRecallFunnelModel(detail)
   const durationSeconds = run.started_at ? Math.max(0, ((run.finished_at ? new Date(run.finished_at).getTime() : Date.now()) - new Date(run.started_at).getTime()) / 1000) : 0
 
   return (
@@ -130,6 +133,69 @@ export function RunDetailPanel({ detail, onRerun, timeZone }: { detail: RunDetai
           ))}
         </div>
       </div>
+
+      {funnel.hasData && (
+        <div className="card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <h3 className="text-sm font-semibold">召回漏斗与发现事件池</h3>
+            <span className="text-[10px] text-subtle">原始返回 → 时间/域名过滤与 URL 去重 → 事件簇抓取 → 事件归并 → 简报条目</span>
+          </div>
+          <div className="p-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <div className="rounded-lg border border-line bg-slate-50 px-3 py-2.5"><div className="text-[10px] text-subtle">原始搜索返回</div><div className="mt-0.5 text-base font-bold text-ink">{funnel.totals.rawResults}</div></div>
+              <div className="rounded-lg border border-line bg-slate-50 px-3 py-2.5"><div className="text-[10px] text-subtle">去重入库候选</div><div className="mt-0.5 text-base font-bold text-ink">{funnel.totals.candidates}</div></div>
+              <div className="rounded-lg border border-line bg-slate-50 px-3 py-2.5"><div className="text-[10px] text-subtle">正文 / 仅摘要</div><div className="mt-0.5 text-base font-bold text-ink">{funnel.totals.fetchedTotal} / {funnel.totals.summaryOnlyTotal}</div></div>
+              <div className="rounded-lg border border-line bg-slate-50 px-3 py-2.5"><div className="text-[10px] text-subtle">归并发现独立事件</div><div className="mt-0.5 text-base font-bold text-ink">{funnel.totals.eventsFound ?? '—'}</div></div>
+              <div className="rounded-lg border border-line bg-slate-50 px-3 py-2.5"><div className="text-[10px] text-subtle">简报发布条目</div><div className="mt-0.5 text-base font-bold text-brand-600">{funnel.totals.publishedItems}</div></div>
+            </div>
+
+            <div className="mt-3">
+              <table className="w-full table-fixed border-collapse text-left text-[11px]">
+                <thead><tr className="border-b border-line text-[10px] text-subtle"><th className="w-[27%] py-2 pr-1.5 font-medium">分类 / 检索方式</th><th className="w-[16%] px-1 py-2 text-right font-medium">原始/候选</th><th className="w-[15%] px-1 py-2 text-right font-medium">正文/摘要</th><th className="w-[13%] px-1 py-2 text-right font-medium">超窗剔除</th><th className="w-[17%] px-1 py-2 text-right font-medium">发现事件</th><th className="w-[12%] py-2 pl-1 text-right font-medium">发布</th></tr></thead>
+                <tbody className="divide-y divide-line/60">
+                  {funnel.categories.map((row) => (
+                    <tr key={row.key} className="text-slate-700">
+                      <td className="py-2 pr-1.5 align-top">
+                        <div className="font-semibold text-ink">{row.label}</div>
+                        <div className={`mt-0.5 text-[10px] leading-4 ${row.plannerMode === 'agent' ? 'text-brand-600' : row.plannerMode.startsWith('fallback') ? 'text-amber-600' : 'text-subtle'}`}>{plannerModeLabel(row.plannerMode)}</div>
+                      </td>
+                      <td className="px-1 py-2 text-right align-top tabular-nums"><span className="text-slate-500">{row.rawResults ?? '—'}</span><span className="text-subtle"> / </span><span className="font-medium text-ink">{row.candidates}</span></td>
+                      <td className="px-1 py-2 text-right align-top tabular-nums"><span className="font-medium text-ink">{row.fetchedTotal}</span><span className="text-subtle"> / {row.summaryOnlyTotal}</span></td>
+                      <td className="px-1 py-2 text-right align-top tabular-nums text-slate-500">{row.outOfWindow ?? '—'}</td>
+                      <td className="px-1 py-2 text-right align-top tabular-nums">
+                        <span className="font-medium text-ink">{row.eventsFound ?? '—'}</span>
+                        {row.overflowEvents ? <span className="block text-[10px] text-subtle" title={`另有 ${row.overflowEvents} 个已发现事件超出入选上限，未展开详情`}>+{row.overflowEvents} 未展开</span> : null}
+                      </td>
+                      <td className="py-2 pl-1 text-right align-top tabular-nums">
+                        <span className="font-semibold text-ink">{row.publishedItems}</span>
+                        {row.sectionStatus === 'failed' ? <span className="block text-[10px] text-danger-600">失败</span> : row.sectionStatus === 'partial' ? <span className="block text-[10px] text-amber-600">部分</span> : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {funnel.categories.some((c) => c.discovered.length > 0) && (
+              <div className="mt-3 space-y-2">
+                {funnel.categories.filter((c) => c.discovered.length > 0).map((row) => (
+                  <details key={row.key} className="rounded-lg border border-line bg-white px-3 py-2 text-xs">
+                    <summary className="cursor-pointer select-none text-[11px] font-semibold text-brand-600">{row.label} · 查看第一阶段发现的全部独立事件（{row.discovered.length}）</summary>
+                    <div className="mt-2 space-y-1">
+                      {row.discovered.map((ev, i) => (
+                        <div key={`${row.key}-d-${i}`} className="flex items-center justify-between gap-2 rounded bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">
+                          <span className="break-words">{ev.title}</span>
+                          {ev.importance ? <Badge tone={ev.importance >= 4 ? 'info' : 'neutral'}>{ev.importance}/5</Badge> : null}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="flex items-center justify-between border-b border-line px-4 py-3">

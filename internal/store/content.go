@@ -58,14 +58,36 @@ func (s *Store) InsertCandidates(ctx context.Context, runID string, items []mode
 		if url == "" {
 			continue
 		}
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO run_candidates (id, run_id, section_kind, follow_run_id, query_hash, url, normalized_url, url_hash, title, snippet, summary, published_at, provider, score, authority, raw)
-			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-			ON CONFLICT (run_id, section_kind, follow_run_id, url_hash) DO NOTHING`, c.ID, runID, textclean.Clean(c.SectionKind), textclean.Clean(c.FollowRunID), c.QueryHash, url, textclean.Clean(c.NormalizedURL), c.URLHash, textclean.Clean(c.Title), textclean.Clean(c.Snippet), textclean.Clean(c.Summary), c.PublishedAt, textclean.Clean(c.Provider), c.Score, c.Authority, textclean.JSONB(c.Raw))
+		rrf := c.RRFScore
+		if rrf <= 0 {
+			if c.Score != nil && *c.Score > 0 {
+				rrf = *c.Score * 0.01
+			} else {
+				rrf = 0.001
+			}
+		}
+		hits := c.HitCount
+		if hits <= 0 {
+			hits = 1
+		}
+		var isNew bool
+		err = tx.QueryRow(ctx, `
+			INSERT INTO run_candidates (id, run_id, section_kind, follow_run_id, query_hash, url, normalized_url, url_hash, title, snippet, summary, published_at, provider, score, authority, rrf_score, hit_count, raw)
+			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			ON CONFLICT (run_id, section_kind, follow_run_id, url_hash) DO UPDATE SET
+				rrf_score = run_candidates.rrf_score + EXCLUDED.rrf_score,
+				hit_count = run_candidates.hit_count + 1,
+				score = CASE WHEN EXCLUDED.score IS NOT NULL AND (run_candidates.score IS NULL OR EXCLUDED.score > run_candidates.score) THEN EXCLUDED.score ELSE run_candidates.score END,
+				summary = CASE WHEN length(EXCLUDED.summary) > length(run_candidates.summary) THEN EXCLUDED.summary ELSE run_candidates.summary END,
+				snippet = CASE WHEN run_candidates.snippet = '' THEN EXCLUDED.snippet ELSE run_candidates.snippet END,
+				published_at = COALESCE(run_candidates.published_at, EXCLUDED.published_at)
+			RETURNING (xmax::text = '0')`, c.ID, runID, textclean.Clean(c.SectionKind), textclean.Clean(c.FollowRunID), c.QueryHash, url, textclean.Clean(c.NormalizedURL), c.URLHash, textclean.Clean(c.Title), textclean.Clean(c.Snippet), textclean.Clean(c.Summary), c.PublishedAt, textclean.Clean(c.Provider), c.Score, c.Authority, rrf, hits, textclean.JSONB(c.Raw)).Scan(&isNew)
 		if err != nil {
 			return 0, fmt.Errorf("insert candidate: %w", err)
 		}
-		inserted += int(tag.RowsAffected())
+		if isNew {
+			inserted++
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
@@ -76,7 +98,7 @@ func (s *Store) InsertCandidates(ctx context.Context, runID string, items []mode
 func (s *Store) ListCandidates(ctx context.Context, runID string) ([]model.Candidate, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, run_id::text, section_kind, follow_run_id, query_hash, url, normalized_url, url_hash, title, snippet, summary,
-			published_at, provider, score, authority, raw, fetch_selected, fetch_status, COALESCE(source_artifact_id::text, ''), created_at
+			published_at, provider, score, authority, rrf_score, hit_count, raw, fetch_selected, fetch_status, COALESCE(source_artifact_id::text, ''), created_at
 		FROM run_candidates WHERE run_id = $1::uuid ORDER BY section_kind, follow_run_id, created_at, id`, runID)
 	if err != nil {
 		return nil, err
@@ -91,7 +113,7 @@ func (s *Store) ListCandidates(ctx context.Context, runID string) ([]model.Candi
 		var raw []byte
 		var artifactID string
 		if err := rows.Scan(&c.ID, &c.RunID, &c.SectionKind, &c.FollowRunID, &c.QueryHash, &c.URL, &c.NormalizedURL, &c.URLHash, &c.Title, &c.Snippet, &c.Summary,
-			&published, &c.Provider, &score, &authority, &raw, &c.FetchSelected, &c.FetchStatus, &artifactID, &c.CreatedAt); err != nil {
+			&published, &c.Provider, &score, &authority, &c.RRFScore, &c.HitCount, &raw, &c.FetchSelected, &c.FetchStatus, &artifactID, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		c.PublishedAt = timePtr(published)

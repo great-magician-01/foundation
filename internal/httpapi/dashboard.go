@@ -3,12 +3,14 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/great-magician-01/foundation/internal/model"
+	"github.com/great-magician-01/foundation/internal/pipeline"
 	"github.com/great-magician-01/foundation/internal/service"
 	"github.com/great-magician-01/foundation/internal/store"
 )
@@ -138,6 +140,57 @@ type categoryUpdateRequest struct {
 	MaxResultsPerQuery int      `json:"max_results_per_query"`
 	MaxItems           int      `json:"max_items"`
 	MaxFetches         int      `json:"max_fetches"`
+	PreferredDomains   []string `json:"preferred_domains"`
+	ExcludeDomains     []string `json:"exclude_domains"`
+	Languages          []string `json:"languages"`
+	SearchTopic        string   `json:"search_topic"`
+}
+
+func cleanDomainListStrict(in []string) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, raw := range in {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		d, ok := pipeline.NormalizeDomainInput(s)
+		if !ok {
+			return nil, fmt.Errorf("域名格式无效：%s（请填写如 example.com 的域名，不要带路径或空格）", s)
+		}
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+		if len(out) > 50 {
+			return nil, fmt.Errorf("域名列表最多 50 个")
+		}
+	}
+	return out, nil
+}
+
+func cleanLanguagesStrict(in []string) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, raw := range in {
+		l := strings.ToLower(strings.TrimSpace(raw))
+		if l == "" {
+			continue
+		}
+		if len(l) != 2 || l[0] < 'a' || l[0] > 'z' || l[1] < 'a' || l[1] > 'z' {
+			return nil, fmt.Errorf("语言代码需为两位小写字母（如 zh、en、ja），收到：%s", raw)
+		}
+		if seen[l] {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+		if len(out) > 6 {
+			return nil, fmt.Errorf("检索语言最多 6 种")
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +215,7 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.MaxQueries < 1 || req.MaxQueries > 20 || req.MaxResultsPerQuery < 1 || req.MaxResultsPerQuery > 50 || req.MaxItems < 1 || req.MaxItems > 50 || req.MaxFetches < 0 || req.MaxFetches > 100 {
-		s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: "查询、结果、事件或抓取预算超出允许范围"})
+		s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: "查询、结果、事件或抓取预算超出允许范围（结果数 1-50，Tavily 自动按单次 20 截断）"})
 		return
 	}
 	focus := []string{}
@@ -187,6 +240,30 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 		s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: "至少保留一个关注方向"})
 		return
 	}
+	if req.SearchTopic != "" && req.SearchTopic != "mixed" && req.SearchTopic != "news" && req.SearchTopic != "general" {
+		s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: "检索模式 search_topic 只能是 mixed、news 或 general"})
+		return
+	}
+	var prefDomains, exclDomains, langs []string
+	var err error
+	if req.PreferredDomains != nil {
+		if prefDomains, err = cleanDomainListStrict(req.PreferredDomains); err != nil {
+			s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: err.Error()})
+			return
+		}
+	}
+	if req.ExcludeDomains != nil {
+		if exclDomains, err = cleanDomainListStrict(req.ExcludeDomains); err != nil {
+			s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: err.Error()})
+			return
+		}
+	}
+	if req.Languages != nil {
+		if langs, err = cleanLanguagesStrict(req.Languages); err != nil {
+			s.writeRequestError(w, r, &requestError{Status: 400, Code: "invalid_category", Message: err.Error()})
+			return
+		}
+	}
 	existing, err := s.Store.GetCategory(r.Context(), req.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		s.writeError(w, r, 404, "category_not_found", "分类不存在")
@@ -204,6 +281,18 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 	existing.MaxResultsPerQuery = req.MaxResultsPerQuery
 	existing.MaxItems = req.MaxItems
 	existing.MaxFetches = req.MaxFetches
+	if req.PreferredDomains != nil {
+		existing.PreferredDomains = prefDomains
+	}
+	if req.ExcludeDomains != nil {
+		existing.ExcludeDomains = exclDomains
+	}
+	if req.Languages != nil {
+		existing.Languages = langs
+	}
+	if req.SearchTopic != "" {
+		existing.SearchTopic = req.SearchTopic
+	}
 	updated, err := s.Store.UpdateCategory(r.Context(), existing)
 	if err != nil {
 		s.internalError(w, r, err)

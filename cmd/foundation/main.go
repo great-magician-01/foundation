@@ -79,7 +79,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	router := provider.NewRouter(provider.RouterOptions{
 		TavilyAPIKey: integrationSettings.TavilyAPIKey, TavilyBaseURL: cfg.TavilyBaseURL,
 		DeepSeekAPIKey: integrationSettings.DeepSeekAPIKey, DeepSeekBaseURL: cfg.DeepSeekBaseURL,
-		Timeout: cfg.ProviderTimeout, Recorder: st, UsageSink: st, Logger: logger,
+		Timeout: cfg.ProviderTimeout, Recorder: st, UsageSink: st, Logger: logger, Location: cfg.Location,
 	})
 	aiClient := ai.NewClient(cfg.DeepSeekBaseURL, integrationSettings.DeepSeekAPIKey, cfg.DeepSeekModel, cfg.ModelTimeout, st)
 	cloudClient := cloud.NewClient(integrationSettings.CloudBaseURL, integrationSettings.CloudInternalToken, cfg.ProviderTimeout)
@@ -154,17 +154,23 @@ func seedCategories() []model.Category {
 	return []model.Category{
 		{
 			ID: model.SectionAI, Name: "人工智能",
-			Description: "覆盖基础模型、AI 产品、开发工具、重要研究、行业与政策动态。",
+			Description: "覆盖基础与多模态模型、AI Agent、开发工具与开源项目、研究论文、算力与机器人、产品商业化及政策安全动态。",
 			Enabled:     true, SortOrder: 1,
-			FocusAreas: []string{"大语言模型", "AI Agent", "开发工具与开源项目", "AI 研究与论文", "AI 产品与行业动态"},
-			MaxQueries: 5, MaxResultsPerQuery: 10, MaxItems: 12, MaxFetches: 20,
+			FocusAreas:       []string{"大语言模型与多模态模型", "AI Agent 与工具调用", "AI 开发框架与开源项目", "AI 研究论文与基准", "AI 算力芯片与基础设施", "具身智能与机器人", "AI 应用与商业化", "AI 政策法规与安全"},
+			Languages:        []string{"zh", "en"},
+			SearchTopic:      "mixed",
+			PreferredDomains: []string{"openai.com", "anthropic.com", "deepmind.google", "blog.google", "ai.meta.com", "mistral.ai", "huggingface.co", "arxiv.org", "github.com", "deepseek.com"},
+			MaxQueries:       10, MaxResultsPerQuery: 15, MaxItems: 12, MaxFetches: 30,
 		},
 		{
 			ID: model.SectionACG, Name: "ACG 动态",
-			Description: "关注动画、漫画、游戏作品及相关官方动态，优先官方公告和原始来源。",
+			Description: "覆盖动画与剧场版、漫画轻小说、主机/PC 与手游动态、展会活动、声优音乐、周边模型及厂商运营变动，优先日文与官方一手来源。",
 			Enabled:     true, SortOrder: 2,
-			FocusAreas: []string{"动画新作与官方公告", "漫画与轻小说动态", "游戏发布与版本更新", "展会与线下活动", "声优与制作阵容"},
-			MaxQueries: 5, MaxResultsPerQuery: 10, MaxItems: 12, MaxFetches: 20,
+			FocusAreas:       []string{"动画新作与剧场版官宣", "漫画与轻小说发售连载", "主机与PC游戏发布更新", "手游与二游版本运营", "游戏展会与线下活动", "声优制作阵容与音乐", "周边手办与模型", "厂商商业动态与停服延期"},
+			Languages:        []string{"ja", "zh", "en"},
+			SearchTopic:      "mixed",
+			PreferredDomains: []string{"natalie.mu", "animatetimes.com", "dengekionline.com", "famitsu.com", "4gamer.net", "nintendo.com", "playstation.com", "steampowered.com"},
+			MaxQueries:       10, MaxResultsPerQuery: 15, MaxItems: 12, MaxFetches: 30,
 		},
 	}
 }

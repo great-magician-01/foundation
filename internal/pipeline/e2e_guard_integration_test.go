@@ -86,7 +86,8 @@ func TestFailedRerunDoesNotPublishOverGoodEditionWithIsolatedSchema(t *testing.T
 			_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{{"url": "https://news.example/good", "raw_content": "full verified content"}}})
 		case "/chat/completions":
 			var req struct {
-				Messages []struct{ Role, Content string } `json:"messages"`
+				Tools    []map[string]any `json:"tools"`
+				Messages []fakeChatMsg    `json:"messages"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			user := ""
@@ -95,11 +96,27 @@ func TestFailedRerunDoesNotPublishOverGoodEditionWithIsolatedSchema(t *testing.T
 					user = m.Content
 				}
 			}
+			if len(req.Tools) > 0 {
+				if hasToolResultMessage(req.Messages) {
+					writeFakeChatText(w, "检索结束")
+					return
+				}
+				writeFakeToolCalls(w, []map[string]any{fakeFunctionCall("call_guard_1", "search_web", `{"query":"测试查询"}`)})
+				return
+			}
+			if strings.Contains(user, "【候选卡片】") {
+				writeFakeChatText(w, `{"brief_markdown":"简报 [S1]","events":[{"title":"有效新闻","summary":"s","event_key":"ev","importance":3,"sources":["S1"]}]}`)
+				return
+			}
+			if strings.Contains(user, "【本次需要整理的事件】") {
+				writeFakeChatText(w, fakeDetailItemsJSON(user, "有效新闻"))
+				return
+			}
 			content := `{"brief_markdown":"简报 [S1]","items":[{"title":"有效新闻","summary":"s","detail_markdown":"d [S1]","event_key":"ev","importance":3,"sources":["S1"]}]}`
 			if strings.Contains(user, "请生成最多") || strings.HasPrefix(user, "分类：") {
 				content = `{"queries":["测试查询"]}`
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]any{"content": content}, "finish_reason": "stop"}}})
+			writeFakeChatText(w, content)
 		default:
 			http.NotFound(w, r)
 		}

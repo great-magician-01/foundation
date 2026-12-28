@@ -36,84 +36,188 @@ func (r *Runner) runSearchStage(ctx context.Context, run *model.DailyRun) error 
 	if err != nil {
 		return err
 	}
-	completedCount, failedCount, candidatesInserted := 0, 0, 0
-	outOfWindowSkipped := 0
-	now := time.Now()
-	providers := map[string]int{}
-	lastError := ""
+	priorScopes, err := r.store.GetRunSearchScopes(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	cats, err := r.store.ListCategories(ctx)
+	if err != nil {
+		return err
+	}
+	catByID := map[string]model.Category{}
+	catOrder := []string{}
+	for _, c := range cats {
+		if c.Enabled {
+			catByID[c.ID] = c
+			catOrder = append(catOrder, c.ID)
+		}
+	}
+	catStats := map[string]*scopeSearchStats{}
+	for _, id := range catOrder {
+		catStats[id] = &scopeSearchStats{ScopeKey: "cat:" + id, SectionKind: id, Label: catByID[id].Name, PlannerMode: "static"}
+	}
 
+	providers := map[string]int{}
+	now := time.Now()
+	lookbackHours := settings.LookbackHours
+	agentScopeCount := 0
+
+	// 1) Agent tool-loop scopes for normal categories.
 	for _, qt := range plan.Queries {
-		if completed[qt.QueryHash] {
-			completedCount++
+		if !qt.Agent {
 			continue
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		cat, ok := catByID[qt.SectionKind]
+		if !ok {
+			continue
 		}
-		resp, err := r.router.Search(ctx, provider.SearchRequest{RunID: run.ID, Query: qt.Query, MaxResults: qt.MaxResults})
+		scopeKey := "cat:" + cat.ID
+		if sc, ok := priorScopes[scopeKey]; ok && sc.Status == "completed" {
+			var st scopeSearchStats
+			if json.Unmarshal(sc.Summary, &st) == nil && st.SectionKind != "" {
+				catStats[cat.ID] = &st
+			}
+			agentScopeCount++
+			continue
+		}
+		st, err := r.runAgentCategoryScope(ctx, run, cat, qt, lookbackHours, now, completed, providers)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			failedCount++
-			lastError = err.Error()
-			if recErr := r.store.RecordQueryResult(ctx, run.ID, qt.QueryHash, qt.SectionKind, qt.FollowRunID, qt.Query, "", model.FollowFailed, 0, err.Error()); recErr != nil {
-				return recErr
-			}
-			r.logRun(ctx, run.ID, "warn", "搜索查询失败", "section", qt.SectionKind, "follow_run_id", qt.FollowRunID, "error", err.Error())
-			continue
-		}
-		providerName := resp.Provider
-		if providerName == "" {
-			providerName = "unknown"
-		}
-		providers[providerName]++
-		candidates := make([]model.Candidate, 0, len(resp.Results))
-		for _, res := range resp.Results {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if !withinLookbackWindow(res.PublishedAt, run.EditionDate, settings.LookbackHours, r.loc, now) {
-				outOfWindowSkipped++
-				continue
-			}
-			normalized, nerr := NormalizeURL(res.URL)
-			if nerr != nil {
-				continue
-			}
-			title := strings.TrimSpace(StripNUL(res.Title))
-			if title == "" {
-				title = StripNUL(res.URL)
-			}
-			site := strings.TrimSpace(StripNUL(res.SiteName))
-			if site == "" {
-				site = HostFromURL(normalized)
-			}
-			raw := res.Raw
-			if len(raw) == 0 {
-				raw = json.RawMessage("{}")
-			}
-			candidates = append(candidates, model.Candidate{
-				ID: uuid.NewString(), RunID: run.ID, SectionKind: qt.SectionKind, FollowRunID: qt.FollowRunID, QueryHash: qt.QueryHash,
-				URL: res.URL, NormalizedURL: normalized, URLHash: URLHash(normalized), Title: TruncateRunes(title, 500),
-				Snippet: StripNUL(TruncateRunes(res.Snippet, 4000)), Summary: StripNUL(TruncateRunes(res.Summary, 6000)), PublishedAt: res.PublishedAt,
-				Provider: providerName, Score: res.Score, Authority: res.Authority, Raw: raw,
-			})
-		}
-		inserted, err := r.store.InsertCandidates(ctx, run.ID, candidates)
-		if err != nil {
 			return err
 		}
-		if err := r.store.RecordQueryResult(ctx, run.ID, qt.QueryHash, qt.SectionKind, qt.FollowRunID, qt.Query, providerName, "completed", inserted, ""); err != nil {
+		scopeStatus := "completed"
+		if st.QueriesCompleted == 0 && st.QueriesFailed > 0 {
+			scopeStatus = "failed"
+		}
+		sumBytes, _ := json.Marshal(st)
+		if err := r.store.CompleteRunSearchScope(ctx, model.RunSearchScope{
+			RunID: run.ID, ScopeKey: scopeKey, SectionKind: cat.ID, Status: scopeStatus, Summary: sumBytes,
+		}); err != nil {
 			return err
 		}
-		completed[qt.QueryHash] = true
-		completedCount++
-		candidatesInserted += inserted
+		catStats[cat.ID] = &st
+		agentScopeCount++
 	}
 
-	summary := map[string]any{"total": len(plan.Queries), "completed": completedCount, "failed": failedCount, "candidates": candidatesInserted, "providers": providers, "out_of_window_skipped": outOfWindowSkipped}
-	if len(plan.Queries) > 0 && completedCount == 0 && failedCount > 0 {
+	// 2) Static queries (legacy plans, non-AI fallback plans, and follow-up tasks).
+	staticIdx := 0
+	for _, qt := range plan.Queries {
+		if qt.Agent || completed[qt.QueryHash] {
+			continue
+		}
+		cat, hasCat := catByID[qt.SectionKind]
+		statKey := qt.SectionKind
+		topic := "general"
+		excludeDomains := []string{}
+		prefDomains := []string{}
+		goal := qt.SectionKind
+		if qt.FollowRunID != "" || qt.SectionKind == model.SectionFollow {
+			statKey = model.SectionFollow
+			if _, ok := catStats[statKey]; !ok {
+				catStats[statKey] = &scopeSearchStats{ScopeKey: "follow", SectionKind: model.SectionFollow, Label: "关注追踪", PlannerMode: "follow_static"}
+			}
+			goal = "关注主题最新进展"
+		} else if hasCat {
+			excludeDomains = cat.ExcludeDomains
+			prefDomains = cat.PreferredDomains
+			goal = strings.TrimSpace(cat.Name + " " + cat.Description)
+			if cat.SearchTopic == "news" || (cat.SearchTopic != "general" && staticIdx%2 == 1) {
+				topic = "news"
+			}
+			if catStats[cat.ID] == nil {
+				catStats[cat.ID] = &scopeSearchStats{ScopeKey: "cat:" + cat.ID, SectionKind: cat.ID, Label: cat.Name, PlannerMode: "fallback_no_ai_key"}
+			}
+			catStats[cat.ID].PlannerMode = "fallback_no_ai_key"
+		}
+		st := catStats[statKey]
+		if st == nil {
+			st = &scopeSearchStats{ScopeKey: "static:" + statKey, SectionKind: statKey, Label: statKey, PlannerMode: "static"}
+			catStats[statKey] = st
+			catOrder = append(catOrder, statKey)
+		}
+		req := r.newSearchRequest(run.ID, qt.Query, qt.MaxResults, "", topic, nil, "prefer", excludeDomains, goal, run.EditionDate, lookbackHours, now)
+		_, _, provName, err := r.executeAndStoreSearch(ctx, run, req, qt.QueryHash, qt.SectionKind, qt.FollowRunID, qt.Query, prefDomains, st, completed, lookbackHours, now)
+		staticIdx++
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isStoreError(err) {
+				return err
+			}
+			continue
+		}
+		providers[provName]++
+	}
+
+	// 3) Aggregate funnel numbers with DB ground truth for queries and candidates.
+	scopeDBStats, err := r.store.GetScopeSearchStats(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	totalCompleted, totalFailed := 0, 0
+	for _, s := range scopeDBStats {
+		totalCompleted += s.Completed
+		totalFailed += s.Failed
+	}
+	allCands, err := r.store.ListCandidates(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	totalCandidates := len(allCands)
+	candBySection := map[string]int{}
+	for _, c := range allCands {
+		k := c.SectionKind
+		if c.FollowRunID != "" {
+			k = model.SectionFollow
+		}
+		candBySection[k]++
+	}
+
+	outOfWindow, excludedDomain, undated, rawResults, toolRounds, searchToolCalls, fetchToolCalls, fallbackScopes := 0, 0, 0, 0, 0, 0, 0, 0
+	byCategory := map[string]any{}
+	orderedKeys := append([]string(nil), catOrder...)
+	if _, ok := catStats[model.SectionFollow]; ok {
+		orderedKeys = append(orderedKeys, model.SectionFollow)
+	}
+	for _, key := range orderedKeys {
+		st := catStats[key]
+		if st == nil {
+			continue
+		}
+		outOfWindow += st.OutOfWindowSkipped
+		excludedDomain += st.ExcludedDomainSkipped
+		undated += st.UndatedCandidates
+		rawResults += st.RawResults
+		toolRounds += st.ToolRounds
+		searchToolCalls += st.SearchToolCalls
+		fetchToolCalls += st.FetchToolCalls
+		if strings.HasPrefix(st.PlannerMode, "fallback") {
+			fallbackScopes++
+		}
+		b, _ := json.Marshal(st)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		m["candidates"] = candBySection[key]
+		byCategory[key] = m
+	}
+
+	summary := map[string]any{
+		"total": len(plan.Queries), "completed": totalCompleted, "failed": totalFailed, "candidates": totalCandidates,
+		"providers": providers, "out_of_window_skipped": outOfWindow, "excluded_domain_skipped": excludedDomain,
+		"raw_results": rawResults, "undated_candidates": undated, "agent_scopes": agentScopeCount,
+		"fallback_scopes": fallbackScopes, "tool_rounds": toolRounds, "search_tool_calls": searchToolCalls,
+		"fetch_tool_calls": fetchToolCalls, "by_category": byCategory,
+	}
+	if len(plan.Queries) > 0 && totalCompleted == 0 && totalFailed > 0 {
+		lastError := ""
+		for _, s := range scopeDBStats {
+			if s.Failed > 0 && s.LastError != "" {
+				lastError = s.LastError
+			}
+		}
 		msg := "所有搜索查询均失败"
 		if lastError != "" {
 			msg += "：" + lastError
@@ -121,16 +225,17 @@ func (r *Runner) runSearchStage(ctx context.Context, run *model.DailyRun) error 
 		if err := r.store.FailStage(ctx, run.ID, model.StageSearch, msg); err != nil {
 			return err
 		}
+		// Persist summary separately so run detail still shows funnel for failed searches via logs; keep FailStage summary semantics.
 		r.logRun(ctx, run.ID, "error", msg)
 		return nil
 	}
 	if err := r.store.CompleteStage(ctx, run.ID, model.StageSearch, summary); err != nil {
 		return err
 	}
-	if failedCount > 0 {
-		r.logRun(ctx, run.ID, "warn", fmt.Sprintf("搜索完成：%d 个成功，%d 个失败，新增 %d 个候选", completedCount, failedCount, candidatesInserted), "failed", failedCount)
+	if totalFailed > 0 {
+		r.logRun(ctx, run.ID, "warn", fmt.Sprintf("搜索完成：%d 个查询成功，%d 个失败，累计 %d 个去重候选", totalCompleted, totalFailed, totalCandidates), "failed", totalFailed)
 	} else {
-		r.logRun(ctx, run.ID, "info", fmt.Sprintf("搜索完成：%d 个查询，新增 %d 个候选", completedCount, candidatesInserted), "candidates", candidatesInserted)
+		r.logRun(ctx, run.ID, "info", fmt.Sprintf("搜索完成：%d 个查询成功，累计 %d 个去重候选", totalCompleted, totalCandidates), "candidates", totalCandidates)
 	}
 	return nil
 }
@@ -182,13 +287,25 @@ func (r *Runner) runFetchStage(ctx context.Context, run *model.DailyRun) error {
 				pending = append(pending, c)
 			}
 		}
-		rankCandidates(pending)
-		for _, c := range pending {
-			if used >= budget {
-				break
+		remaining := budget - used
+		if remaining > 0 {
+			isFollow := len(parts) == 2 && parts[1] != ""
+			if isFollow {
+				rankCandidates(pending)
+				for _, c := range pending {
+					if remaining <= 0 {
+						break
+					}
+					selectedIDs = append(selectedIDs, c.ID)
+					used++
+					remaining--
+				}
+			} else {
+				for _, id := range diverseFetchIDs(pending, remaining) {
+					selectedIDs = append(selectedIDs, id)
+					used++
+				}
 			}
-			selectedIDs = append(selectedIDs, c.ID)
-			used++
 		}
 	}
 	if err := r.store.MarkCandidatesSelected(ctx, selectedIDs); err != nil {
@@ -260,7 +377,32 @@ func (r *Runner) runFetchStage(ctx context.Context, run *model.DailyRun) error {
 		}
 		summaryOnly++
 	}
-	if err := r.store.CompleteStage(ctx, run.ID, model.StageFetch, map[string]any{"selected": len(toFetch), "fetched": fetched, "summary_only": summaryOnly}); err != nil {
+	finalCands, lerr := r.store.ListCandidates(ctx, run.ID)
+	byCatFetch := map[string]map[string]any{}
+	if lerr == nil {
+		for _, c := range finalCands {
+			k := c.SectionKind
+			if c.FollowRunID != "" {
+				k = model.SectionFollow
+			}
+			m := byCatFetch[k]
+			if m == nil {
+				m = map[string]any{}
+				byCatFetch[k] = m
+			}
+			m["candidates"] = intVal(m["candidates"]) + 1
+			if c.FetchSelected {
+				m["selected_total"] = intVal(m["selected_total"]) + 1
+			}
+			if c.FetchStatus == "fetched" {
+				m["fetched_total"] = intVal(m["fetched_total"]) + 1
+			}
+			if c.FetchStatus == "summary_only" {
+				m["summary_only_total"] = intVal(m["summary_only_total"]) + 1
+			}
+		}
+	}
+	if err := r.store.CompleteStage(ctx, run.ID, model.StageFetch, map[string]any{"selected": len(toFetch), "fetched": fetched, "summary_only": summaryOnly, "by_category": byCatFetch}); err != nil {
 		return err
 	}
 	r.logRun(ctx, run.ID, "info", fmt.Sprintf("正文抓取完成：%d 篇成功，%d 篇仅保留摘要", fetched, summaryOnly), "fetched", fetched, "summary_only", summaryOnly)

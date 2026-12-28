@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
-
 	"github.com/great-magician-01/foundation/internal/ai"
 	"github.com/great-magician-01/foundation/internal/model"
-	"github.com/great-magician-01/foundation/internal/store"
 )
 
 type QueryTask struct {
@@ -19,6 +16,8 @@ type QueryTask struct {
 	FollowRunID string `json:"follow_run_id,omitempty"`
 	QueryHash   string `json:"query_hash"`
 	MaxResults  int    `json:"max_results"`
+	Agent       bool   `json:"agent,omitempty"`
+	MaxQueries  int    `json:"max_queries,omitempty"`
 }
 
 type RunPlan struct {
@@ -142,18 +141,31 @@ func (r *Runner) runPlanStage(ctx context.Context, run *model.DailyRun) error {
 		}
 	}
 
+	agentScopes := 0
+	if r.ai == nil || !r.ai.Enabled() {
+		r.logRun(ctx, run.ID, "warn", "DeepSeek 模型未配置，普通分类搜索使用本地兜底查询模板")
+	}
 	for _, cat := range cats {
 		if !cat.Enabled {
 			continue
 		}
-		queries, err := r.planCategoryQueries(ctx, run, cat)
-		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
+		if r.ai != nil && r.ai.Enabled() {
+			qt := QueryTask{
+				Query:       cat.Name + "（AI 工具循环自主检索）",
+				SectionKind: cat.ID,
+				MaxResults:  cat.MaxResultsPerQuery,
+				MaxQueries:  cat.MaxQueries,
+				Agent:       true,
+				QueryHash:   HashString("agent-scope|" + cat.ID),
 			}
-			r.logRun(ctx, run.ID, "warn", "分类搜索计划生成失败，使用本地模板", "category", cat.Name, "error", err.Error())
-			queries = fallbackCategoryQueries(cat, run.EditionDate)
+			if !seenHash[qt.QueryHash] {
+				seenHash[qt.QueryHash] = true
+				plan.Queries = append(plan.Queries, qt)
+				agentScopes++
+			}
+			continue
 		}
+		queries := fallbackCategoryQueries(cat, run.EditionDate)
 		addQueries(cat.ID, "", queries, cat.MaxResultsPerQuery)
 	}
 
@@ -168,7 +180,7 @@ func (r *Runner) runPlanStage(ctx context.Context, run *model.DailyRun) error {
 	if err := r.store.SaveRunPlan(ctx, run.ID, plan); err != nil {
 		return err
 	}
-	if err := r.store.CompleteStage(ctx, run.ID, model.StagePlan, map[string]any{"queries": len(plan.Queries), "follow_tasks": len(tasks)}); err != nil {
+	if err := r.store.CompleteStage(ctx, run.ID, model.StagePlan, map[string]any{"queries": len(plan.Queries), "follow_tasks": len(tasks), "agent_scopes": agentScopes, "static_queries": len(plan.Queries) - agentScopes}); err != nil {
 		return err
 	}
 	r.logRun(ctx, run.ID, "info", fmt.Sprintf("搜索计划已生成，共 %d 个查询", len(plan.Queries)), "queries", len(plan.Queries))
@@ -190,37 +202,20 @@ func (r *Runner) loadPlan(ctx context.Context, runID string) (RunPlan, error) {
 	return plan, nil
 }
 
-func (r *Runner) planCategoryQueries(ctx context.Context, run *model.DailyRun, cat model.Category) ([]string, error) {
-	recent, err := r.store.RecentEventTitles(ctx, cat.ID, 20)
-	if err != nil {
-		return nil, err
-	}
-	if r.ai.Enabled() {
-		settings, err := r.store.GetSettings(ctx)
-		if err != nil {
-			return nil, err
-		}
-		queries, err := r.ai.PlanQueries(ctx, ai.QueryPlanInput{RunID: run.ID, CategoryName: cat.Name, Description: cat.Description, FocusAreas: cat.FocusAreas, Date: run.EditionDate, RecentTitles: recent, MaxQueries: cat.MaxQueries, LookbackHours: settings.LookbackHours})
-		if err == nil && len(queries) > 0 {
-			return queries, nil
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		r.logRun(ctx, run.ID, "warn", "AI 规划搜索查询失败，改用本地查询模板", "category", cat.Name, "error", fmt.Sprint(err))
-	}
-	return fallbackCategoryQueries(cat, run.EditionDate), nil
-}
-
 func fallbackCategoryQueries(cat model.Category, date string) []string {
+	_ = date // Freshness is enforced via structured provider date parameters, not literal date strings in queries.
 	max := cat.MaxQueries
 	if max <= 0 {
-		max = 4
+		max = 10
+	}
+	if max > 20 {
+		max = 20
 	}
 	out := []string{}
 	seen := map[string]bool{}
 	add := func(q string) {
-		q = strings.TrimSpace(q)
+		q = strings.TrimSpace(StripNUL(q))
+		q = TruncateRunes(q, 200)
 		if q == "" || seen[strings.ToLower(q)] || len(out) >= max {
 			return
 		}
@@ -232,10 +227,36 @@ func fallbackCategoryQueries(cat model.Category, date string) []string {
 		if area == "" {
 			continue
 		}
-		add(fmt.Sprintf("%s %s 最新新闻 动态 官方 公告 %s", cat.Name, area, date))
+		add(area)
 	}
-	add(fmt.Sprintf("%s 最新新闻 重要进展 %s", cat.Name, date))
-	add(fmt.Sprintf("最新 %s 行业动态 %s", cat.Name, date))
+	hasLang := func(code string) bool {
+		for _, l := range cat.Languages {
+			if strings.EqualFold(strings.TrimSpace(l), code) {
+				return true
+			}
+		}
+		return false
+	}
+	if hasLang("ja") {
+		if cat.ID == model.SectionACG {
+			add("アニメ 新作 発表 公式")
+			add("ゲーム 最新 お知らせ 発売")
+		} else {
+			add(cat.Name + " 最新 発表")
+		}
+	}
+	if hasLang("en") {
+		if cat.ID == model.SectionAI {
+			add("AI model release announcement")
+			add("LLM benchmark open source release")
+		} else if cat.ID == model.SectionACG {
+			add("anime game official announcement release")
+		} else {
+			add(cat.Name + " latest news")
+		}
+	}
+	add(cat.Name + " 最新进展")
+	add(cat.Name + " 官方公告")
 	return out
 }
 
@@ -257,6 +278,3 @@ func (r *Runner) planFollowQueries(ctx context.Context, run *model.DailyRun, tas
 	}
 	return out
 }
-
-var _ = uuid.Nil
-var _ store.Store
