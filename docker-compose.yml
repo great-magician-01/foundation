@@ -1,0 +1,18 @@
+services:
+  foundation:
+    build: .
+    image: foundation:local
+    container_name: foundation
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      APP_PORT: "16893"
+      LOG_DIR: /app/data/logs
+      UPLOAD_DIR: /app/data/uploads
+    ports:
+      - "${APP_PORT:-16893}:16893"
+    volumes:
+      # Entrypoint chowns /app/data to uid 10001 before dropping privileges, so fresh host dirs work.
+      - ./data:/app/data

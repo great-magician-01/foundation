@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Foundation · 本地情报生产中心设计稿</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#eef2f7}
+button,input,textarea{font:inherit}
+button{cursor:pointer}
+.fd-prototype{--navy:#101c2e;--navy2:#18273d;--ink:#172235;--muted:#68758a;--line:#dfe5ed;--paper:#fff;--canvas:#f5f7fa;--blue:#326bea;--bluebg:#eaf0ff;--teal:#138474;--tealbg:#e5f5f1;--amber:#a86408;--amberbg:#fff3dd;--red:#c34848;--redbg:#ffeded;min-height:100vh;background:var(--canvas);color:var(--ink);font-family:Inter,"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.5}
+.fd-prototype .fd-icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.fd-prototype .fd-shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
+.fd-prototype .fd-sidebar{position:sticky;top:0;height:100vh;background:var(--navy);color:#dbe5f3;padding:24px 16px 18px;display:flex;flex-direction:column}
+.fd-prototype .fd-brand{display:flex;align-items:center;gap:11px;padding:0 8px 24px;border-bottom:1px solid #26364c}
+.fd-prototype .fd-brandmark{width:36px;height:36px;border-radius:11px;background:#4c7df0;color:#fff;display:grid;place-items:center;font-weight:800;font-size:17px;letter-spacing:-1px}
+.fd-prototype .fd-brandname{font-size:18px;font-weight:700;letter-spacing:.2px;color:#fff}
+.fd-prototype .fd-brandsub{font-size:11px;color:#8fa0b8;margin-top:1px;letter-spacing:.7px}
+.fd-prototype .fd-env{margin:18px 4px 14px;padding:10px 11px;background:#16263b;border:1px solid #2b3e55;border-radius:9px;display:flex;align-items:center;gap:8px;color:#b8c7d9;font-size:12px}
+.fd-prototype .fd-live{width:7px;height:7px;background:#43d2ad;border-radius:50%;box-shadow:0 0 0 3px #214d4b}
+.fd-prototype .fd-navlabel{padding:12px 12px 7px;color:#6f829c;font-size:10px;letter-spacing:1.5px;font-weight:700}
+.fd-prototype .fd-nav{display:grid;gap:4px}
+.fd-prototype .fd-nav button{border:0;background:transparent;color:#9cacc1;border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:11px;text-align:left;width:100%;font-size:13px}
+.fd-prototype .fd-nav button:hover{background:#172a42;color:#fff}
+.fd-prototype .fd-nav button.fd-active{background:#213957;color:#fff}
+.fd-prototype .fd-nav button.fd-active .fd-icon{color:#75a0ff}
+.fd-prototype .fd-navcount{margin-left:auto;background:#2b3d55;color:#c7d5e6;border-radius:10px;padding:0 7px;font-size:10px}
+.fd-prototype .fd-sidebottom{margin-top:auto;border-top:1px solid #26364c;padding:16px 8px 0;display:grid;gap:10px}
+.fd-prototype .fd-systemrow{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#8fa0b8}
+.fd-prototype .fd-systemrow span:last-child{color:#c5d2e2}
+.fd-prototype .fd-main{min-width:0;padding:0 32px 38px}
+.fd-prototype .fd-topbar{height:70px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);margin-bottom:26px}
+.fd-prototype .fd-breadcrumb{color:var(--muted);font-size:12px}
+.fd-prototype .fd-breadcrumb strong{color:var(--ink);font-weight:600}
+.fd-prototype .fd-topactions{display:flex;align-items:center;gap:14px}
+.fd-prototype .fd-date{color:var(--muted);font-size:12px}
+.fd-prototype .fd-iconbtn{width:36px;height:36px;border:1px solid var(--line);background:var(--paper);border-radius:9px;display:grid;place-items:center;color:var(--muted);position:relative}
+.fd-prototype .fd-dot{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--blue);right:7px;top:7px;border:1px solid #fff}
+.fd-prototype .fd-avatar{width:34px;height:34px;border-radius:10px;background:#dfe8f8;color:#2b4d82;display:grid;place-items:center;font-size:12px;font-weight:700}
+.fd-prototype .fd-view{display:none;max-width:1500px;margin:0 auto}
+.fd-prototype .fd-view.fd-active{display:block}
+.fd-prototype .fd-heading{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:22px;gap:20px}
+.fd-prototype .fd-eyebrow{font-size:11px;color:var(--blue);letter-spacing:1.4px;font-weight:700;margin-bottom:5px}
+.fd-prototype h1{font-size:27px;line-height:1.25;margin:0 0 7px;letter-spacing:-.6px;font-weight:700}
+.fd-prototype h2{font-size:16px;margin:0;font-weight:650}
+.fd-prototype h3{font-size:14px;margin:0;font-weight:650}
+.fd-prototype .fd-subtitle{color:var(--muted);font-size:13px;margin:0}
+.fd-prototype .fd-btn{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:8px;padding:9px 14px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:12px;font-weight:600;white-space:nowrap}
+.fd-prototype .fd-btn:hover{border-color:#b8c5d6}
+.fd-prototype .fd-btnprimary{background:var(--blue);border-color:var(--blue);color:#fff}
+.fd-prototype .fd-btnprimary:hover{background:#285dcc}
+.fd-prototype .fd-banner{border:1px solid #bfe2d9;background:var(--tealbg);border-radius:11px;padding:13px 16px;display:flex;align-items:center;gap:12px;margin-bottom:18px;color:#23675e}
+.fd-prototype .fd-bannericon{width:30px;height:30px;border-radius:50%;background:#c9ebe2;display:grid;place-items:center}
+.fd-prototype .fd-bannertext{flex:1;font-size:12px}
+.fd-prototype .fd-bannertext strong{display:block;color:#175e53;font-size:13px;margin-bottom:1px}
+.fd-prototype .fd-textbtn{border:0;background:transparent;color:#176f61;font-size:12px;font-weight:650;padding:5px}
+.fd-prototype .fd-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
+.fd-prototype .fd-kpi{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:17px 18px;min-width:0}
+.fd-prototype .fd-kpitop{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px;margin-bottom:11px}
+.fd-prototype .fd-kpiicon{width:31px;height:31px;border-radius:8px;background:#f0f4fa;color:#61738e;display:grid;place-items:center}
+.fd-prototype .fd-kpivalue{font-size:27px;font-weight:700;letter-spacing:-.8px;line-height:1.1;font-variant-numeric:tabular-nums}
+.fd-prototype .fd-kpifoot{font-size:11px;color:var(--muted);margin-top:8px}
+.fd-prototype .fd-up{color:var(--teal);font-weight:650}
+.fd-prototype .fd-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(280px,.85fr);gap:18px;margin-bottom:18px}
+.fd-prototype .fd-panel{background:var(--paper);border:1px solid var(--line);border-radius:11px;min-width:0}
+.fd-prototype .fd-panelhead{padding:16px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.fd-prototype .fd-panelbody{padding:18px}
+.fd-prototype .fd-link{border:0;background:none;color:var(--blue);font-size:11px;padding:0}
+.fd-prototype .fd-runmeta{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px;margin-bottom:18px}
+.fd-prototype .fd-badge{display:inline-flex;align-items:center;gap:5px;border-radius:20px;padding:3px 8px;font-size:10px;font-weight:650;white-space:nowrap}
+.fd-prototype .fd-success{background:var(--tealbg);color:#167365}
+.fd-prototype .fd-info{background:var(--bluebg);color:#3363c5}
+.fd-prototype .fd-warning{background:var(--amberbg);color:var(--amber)}
+.fd-prototype .fd-danger{background:var(--redbg);color:var(--red)}
+.fd-prototype .fd-neutral{background:#eef1f5;color:#647186}
+.fd-prototype .fd-pipeline{display:grid;grid-template-columns:repeat(4,1fr);position:relative;margin:5px 0 22px}
+.fd-prototype .fd-pipeline:before{content:"";position:absolute;height:2px;background:#dfe6ef;left:10%;right:10%;top:15px}
+.fd-prototype .fd-step{text-align:center;position:relative;z-index:1}
+.fd-prototype .fd-stepdot{width:30px;height:30px;border-radius:50%;background:#e8f5f1;border:2px solid #77bbae;color:#147565;display:grid;place-items:center;margin:0 auto 9px}
+.fd-prototype .fd-stepdot .fd-icon{width:14px;height:14px}
+.fd-prototype .fd-stepname{font-size:12px;font-weight:650;margin-bottom:2px}
+.fd-prototype .fd-steptime{font-size:10px;color:var(--muted)}
+.fd-prototype .fd-sectionmini{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.fd-prototype .fd-sectionbox{border:1px solid var(--line);border-radius:8px;padding:11px;background:#fbfcfd}
+.fd-prototype .fd-sectionboxtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.fd-prototype .fd-sectionname{font-size:11px;font-weight:650}
+.fd-prototype .fd-sectiondesc{font-size:10px;color:var(--muted);line-height:1.55}
+.fd-prototype .fd-provider{padding:14px 0;border-bottom:1px solid var(--line)}
+.fd-prototype .fd-provider:first-child{padding-top:0}
+.fd-prototype .fd-provider:last-child{border:0;padding-bottom:0}
+.fd-prototype .fd-providertop{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px}
+.fd-prototype .fd-providername{display:flex;align-items:center;gap:8px;font-weight:650;font-size:13px}
+.fd-prototype .fd-providerlogo{width:27px;height:27px;border-radius:7px;background:#eff3f9;display:grid;place-items:center;font-size:11px;color:#4a5d77;font-weight:800}
+.fd-prototype .fd-providermeta{display:flex;justify-content:space-between;color:var(--muted);font-size:10px;margin-bottom:9px}
+.fd-prototype .fd-progress{height:6px;background:#edf1f5;border-radius:10px;overflow:hidden}
+.fd-prototype .fd-progress span{display:block;height:100%;background:var(--blue);border-radius:10px}
+.fd-prototype .fd-progress span.fd-tealbar{background:var(--teal)}
+.fd-prototype .fd-providernote{font-size:10px;color:var(--muted);margin-top:8px;display:flex;gap:5px;align-items:center}
+.fd-prototype .fd-providernote .fd-icon{width:12px;height:12px}
+.fd-prototype .fd-tablewrap{overflow:auto}
+.fd-prototype table{width:100%;border-collapse:collapse;font-size:11px}
+.fd-prototype th{text-align:left;color:var(--muted);font-weight:500;background:#fafbfc;padding:10px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+.fd-prototype td{padding:12px 16px;border-bottom:1px solid #edf0f4;vertical-align:middle}
+.fd-prototype tbody tr:last-child td{border-bottom:0}
+.fd-prototype .fd-tabtitle{font-weight:600;font-size:12px;color:var(--ink)}
+.fd-prototype .fd-tabsub{color:var(--muted);font-size:10px;margin-top:2px}
+.fd-prototype .fd-num{text-align:right;font-variant-numeric:tabular-nums}
+.fd-prototype .fd-pagegrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,.7fr);gap:18px}
+.fd-prototype .fd-runitem{padding:15px 18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:13px}
+.fd-prototype .fd-runitem:last-child{border-bottom:0}
+.fd-prototype .fd-rundate{width:45px;height:45px;background:#f0f4f9;border-radius:9px;display:grid;place-items:center;line-height:1.1;font-weight:700;font-size:15px}
+.fd-prototype .fd-rundate small{display:block;font-size:9px;color:var(--muted);font-weight:500;margin-top:3px}
+.fd-prototype .fd-runbody{flex:1;min-width:0}
+.fd-prototype .fd-runline{height:5px;background:#edf1f5;border-radius:10px;overflow:hidden;margin-top:7px;max-width:180px}
+.fd-prototype .fd-runline span{display:block;height:100%;background:var(--teal)}
+.fd-prototype .fd-log{font-family:"SFMono-Regular",Consolas,monospace;font-size:10px;line-height:1.9;background:#111c2b;color:#b9c8da;border-radius:8px;padding:15px;min-height:260px}
+.fd-prototype .fd-logtime{color:#627a96;margin-right:8px}
+.fd-prototype .fd-logok{color:#69d5ba}
+.fd-prototype .fd-logwarn{color:#efc474}
+.fd-prototype .fd-topicgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px}
+.fd-prototype .fd-topichead{display:flex;gap:12px;align-items:center}
+.fd-prototype .fd-topicicon{width:42px;height:42px;border-radius:10px;background:var(--bluebg);color:var(--blue);display:grid;place-items:center;font-weight:750}
+.fd-prototype .fd-topicicon.fd-acg{background:#f3edff;color:#7952b3}
+.fd-prototype .fd-topicdesc{color:var(--muted);font-size:11px;margin:13px 0 16px;line-height:1.7}
+.fd-prototype .fd-tags{display:flex;gap:6px;flex-wrap:wrap}
+.fd-prototype .fd-tag{background:#f0f3f7;border:1px solid #e5eaf0;color:#59677c;padding:3px 8px;border-radius:5px;font-size:10px}
+.fd-prototype .fd-configrow{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line);font-size:11px}
+.fd-prototype .fd-configrow:last-child{border-bottom:0}
+.fd-prototype .fd-configrow span:first-child{color:var(--muted)}
+.fd-prototype .fd-configrow strong{font-weight:600}
+.fd-prototype .fd-filterbar{display:flex;align-items:center;gap:9px;margin-bottom:16px}
+.fd-prototype .fd-search{flex:1;max-width:360px;position:relative}
+.fd-prototype .fd-search .fd-icon{position:absolute;left:11px;top:10px;width:15px;color:#8390a3}
+.fd-prototype .fd-search input{width:100%;height:36px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:0 12px 0 34px;color:var(--ink);outline:none;font-size:11px}
+.fd-prototype .fd-filter{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 11px;color:var(--muted);font-size:11px}
+.fd-prototype .fd-sourceurl{color:var(--blue);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.fd-prototype .fd-toast{position:fixed;right:28px;bottom:26px;background:#14243a;color:#fff;padding:12px 16px;border-radius:9px;font-size:12px;display:none;align-items:center;gap:8px;border:1px solid #2d435f}
+.fd-prototype .fd-toast.fd-show{display:flex}
+@media(max-width:1100px){.fd-prototype .fd-shell{grid-template-columns:198px minmax(0,1fr)}.fd-prototype .fd-main{padding:0 22px 30px}.fd-prototype .fd-kpis{grid-template-columns:repeat(2,1fr)}.fd-prototype .fd-grid,.fd-prototype .fd-pagegrid{grid-template-columns:1fr}.fd-prototype .fd-sidebar{padding-left:11px;padding-right:11px}}
+@media(max-width:760px){.fd-prototype .fd-shell{grid-template-columns:72px minmax(0,1fr)}.fd-prototype .fd-brandname,.fd-prototype .fd-brandsub,.fd-prototype .fd-env,.fd-prototype .fd-navlabel,.fd-prototype .fd-navtext,.fd-prototype .fd-navcount,.fd-prototype .fd-sidebottom{display:none}.fd-prototype .fd-brand{padding:0 7px 20px}.fd-prototype .fd-nav button{justify-content:center;padding:11px}.fd-prototype .fd-main{padding:0 15px 25px}.fd-prototype .fd-topicgrid,.fd-prototype .fd-sectionmini{grid-template-columns:1fr}.fd-prototype .fd-date{display:none}.fd-prototype .fd-heading{flex-direction:column}.fd-prototype .fd-kpis{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="fd-prototype">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="fd-i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+<symbol id="fd-i-run" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></symbol>
+<symbol id="fd-i-news" viewBox="0 0 24 24"><path d="M4 5h13v15H5a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1Z"/><path d="M17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2h-2M7 9h6M7 13h6M7 17h4"/></symbol>
+<symbol id="fd-i-bookmark" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z"/></symbol>
+<symbol id="fd-i-archive" viewBox="0 0 24 24"><path d="M4 7v13h16V7M3 3h18v4H3zM9 11h6"/></symbol>
+<symbol id="fd-i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+<symbol id="fd-i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="fd-i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+<symbol id="fd-i-cloud" viewBox="0 0 24 24"><path d="M17 18H6a4 4 0 0 1-.6-7.9A7 7 0 0 1 19 8a5 5 0 0 1-2 10Z"/></symbol>
+<symbol id="fd-i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+<symbol id="fd-i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></symbol>
+<symbol id="fd-i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="fd-i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></symbol>
+</svg>
+<div class="fd-shell">
+<aside class="fd-sidebar">
+<div class="fd-brand"><div class="fd-brandmark">F</div><div><div class="fd-brandname">Foundation</div><div class="fd-brandsub">私人情报生产中心</div></div></div>
+<div class="fd-env"><span class="fd-live"></span><span>NAS 服务运行正常</span></div>
+<div class="fd-navlabel">工作空间</div>
+<nav class="fd-nav" aria-label="主导航">
+<button class="fd-active" data-view="dashboard"><svg class="fd-icon"><use href="#fd-i-grid"/></svg><span class="fd-navtext">今日概览</span></button>
+<button data-view="runs"><svg class="fd-icon"><use href="#fd-i-run"/></svg><span class="fd-navtext">每日任务</span></button>
+<button data-view="topics"><svg class="fd-icon"><use href="#fd-i-news"/></svg><span class="fd-navtext">新闻分类</span></button>
+<button data-view="follows"><svg class="fd-icon"><use href="#fd-i-bookmark"/></svg><span class="fd-navtext">关注任务</span><span class="fd-navcount">6</span></button>
+<button data-view="sources"><svg class="fd-icon"><use href="#fd-i-archive"/></svg><span class="fd-navtext">来源归档</span></button>
+</nav>
+<div class="fd-sidebottom">
+<div class="fd-systemrow"><span>PostgreSQL</span><span>已连接</span></div>
+<div class="fd-systemrow"><span>云端同步</span><span>正常</span></div>
+<div class="fd-systemrow"><span>本地存储</span><span>2.4 GB</span></div>
+</div>
+</aside>
+<main class="fd-main">
+<header class="fd-topbar">
+<div class="fd-breadcrumb">工作空间&nbsp;&nbsp;/&nbsp;&nbsp;<strong id="fd-crumb">今日概览</strong></div>
+<div class="fd-topactions"><span class="fd-date">2026年12月26日 · 周六</span><button class="fd-iconbtn" aria-label="通知"><svg class="fd-icon"><use href="#fd-i-bell"/></svg><span class="fd-dot"></span></button><div class="fd-avatar">GM</div></div>
+</header>
+<section class="fd-view fd-active" data-page="dashboard">
+<div class="fd-heading"><div><div class="fd-eyebrow">DAILY INTELLIGENCE</div><h1>今日情报已就绪</h1><p class="fd-subtitle">每日任务于 07:06 完成，下次自动运行：12月27日 07:00</p></div><button class="fd-btn fd-btnprimary fd-runaction"><svg class="fd-icon"><use href="#fd-i-run"/></svg>手动运行</button></div>
+<div class="fd-banner"><div class="fd-bannericon"><svg class="fd-icon"><use href="#fd-i-cloud"/></svg></div><div class="fd-bannertext"><strong>今日新闻包已同步至 Front-line</strong>版本 2026-12-26 · 07:06:22 发布，28 个事件、43 个来源均已完成校验</div><button class="fd-textbtn" data-view="runs">查看运行详情 →</button></div>
+<div class="fd-kpis">
+<div class="fd-kpi"><div class="fd-kpitop"><span>今日收录事件</span><span class="fd-kpiicon"><svg class="fd-icon"><use href="#fd-i-news"/></svg></span></div><div class="fd-kpivalue">28</div><div class="fd-kpifoot"><span class="fd-up">+6</span> 较昨日 · 去重后</div></div>
+<div class="fd-kpi"><div class="fd-kpitop"><span>已核验来源</span><span class="fd-kpiicon"><svg class="fd-icon"><use href="#fd-i-archive"/></svg></span></div><div class="fd-kpivalue">43</div><div class="fd-kpifoot">正文留存本地 · 引用完整</div></div>
+<div class="fd-kpi"><div class="fd-kpitop"><span>关注追踪</span><span class="fd-kpiicon"><svg class="fd-icon"><use href="#fd-i-bookmark"/></svg></span></div><div class="fd-kpivalue">6</div><div class="fd-kpifoot"><span class="fd-up">4 项有新进展</span> · 2 项无更新</div></div>
+<div class="fd-kpi"><div class="fd-kpitop"><span>本次运行耗时</span><span class="fd-kpiicon"><svg class="fd-icon"><use href="#fd-i-clock"/></svg></span></div><div class="fd-kpivalue">6<span style="font-size:15px;margin-left:3px">min</span></div><div class="fd-kpifoot">搜索 32 次 · 正文抓取 41 次</div></div>
+</div>
+<div class="fd-grid">
+<div class="fd-panel"><div class="fd-panelhead"><h2>今日生产流程</h2><span class="fd-badge fd-success">全部完成</span></div><div class="fd-panelbody"><div class="fd-runmeta"><span>运行 #20261226-01</span><span>·</span><span>自动触发</span><span>·</span><span>Asia/Shanghai</span></div><div class="fd-pipeline">
+<div class="fd-step"><div class="fd-stepdot"><svg class="fd-icon"><use href="#fd-i-check"/></svg></div><div class="fd-stepname">拉取关注</div><div class="fd-steptime">07:00:02 · 6 项</div></div>
+<div class="fd-step"><div class="fd-stepdot"><svg class="fd-icon"><use href="#fd-i-check"/></svg></div><div class="fd-stepname">搜索与抓取</div><div class="fd-steptime">07:02:41 · 73 次</div></div>
+<div class="fd-step"><div class="fd-stepdot"><svg class="fd-icon"><use href="#fd-i-check"/></svg></div><div class="fd-stepname">AI 整理</div><div class="fd-steptime">07:05:36 · 28 项</div></div>
+<div class="fd-step"><div class="fd-stepdot"><svg class="fd-icon"><use href="#fd-i-check"/></svg></div><div class="fd-stepname">云端发布</div><div class="fd-steptime">07:06:22 · 已确认</div></div>
+</div><div class="fd-sectionmini">
+<div class="fd-sectionbox"><div class="fd-sectionboxtop"><span class="fd-sectionname">AI 新闻</span><span class="fd-badge fd-success">12 条</span></div><div class="fd-sectiondesc">模型发布、研究进展与行业动态已完成去重。</div></div>
+<div class="fd-sectionbox"><div class="fd-sectionboxtop"><span class="fd-sectionname">ACG 动态</span><span class="fd-badge fd-success">10 条</span></div><div class="fd-sectiondesc">动画、漫画、游戏官方消息已更新。</div></div>
+<div class="fd-sectionbox"><div class="fd-sectionboxtop"><span class="fd-sectionname">关注追踪</span><span class="fd-badge fd-info">6 条</span></div><div class="fd-sectiondesc">4 项新进展，2 项今日无实质更新。</div></div>
+</div></div></div>
+<div class="fd-panel"><div class="fd-panelhead"><h2>搜索服务与额度</h2><span class="fd-badge fd-success">路由正常</span></div><div class="fd-panelbody">
+<div class="fd-provider"><div class="fd-providertop"><div class="fd-providername"><span class="fd-providerlogo">T</span>Tavily</div><span class="fd-badge fd-info">优先使用</span></div><div class="fd-providermeta"><span>本月已用 624 credits</span><span>剩余 376</span></div><div class="fd-progress"><span style="width:62.4%"></span></div><div class="fd-providernote"><svg class="fd-icon"><use href="#fd-i-info"/></svg>今日 Search 30 次 · Extract 41 个 URL</div></div>
+<div class="fd-provider"><div class="fd-providertop"><div class="fd-providername"><span class="fd-providerlogo">DS</span>DeepSeek</div><span class="fd-badge fd-neutral">降级待命</span></div><div class="fd-providermeta"><span>Search / Fetch 可用</span><span>模型 API 正常</span></div><div class="fd-progress"><span class="fd-tealbar" style="width:100%"></span></div><div class="fd-providernote"><svg class="fd-icon"><use href="#fd-i-check"/></svg>额度耗尽或有限重试失败后自动接管</div></div>
+</div></div>
+</div>
+<div class="fd-panel"><div class="fd-panelhead"><h2>最近运行</h2><button class="fd-link" data-view="runs">查看全部记录 →</button></div><div class="fd-tablewrap"><table><thead><tr><th>新闻包</th><th>触发方式</th><th>事件 / 来源</th><th>搜索路由</th><th>耗时</th><th>状态</th></tr></thead><tbody>
+<tr><td><div class="fd-tabtitle">2026-12-26</div><div class="fd-tabsub">07:00 · #01</div></td><td>自动任务</td><td>28 / 43</td><td>Tavily</td><td>6m 22s</td><td><span class="fd-badge fd-success">已发布</span></td></tr>
+<tr><td><div class="fd-tabtitle">2026-12-25</div><div class="fd-tabsub">07:00 · #01</div></td><td>自动任务</td><td>22 / 35</td><td>Tavily</td><td>5m 48s</td><td><span class="fd-badge fd-success">已发布</span></td></tr>
+<tr><td><div class="fd-tabtitle">2026-12-24</div><div class="fd-tabsub">07:00 · #02</div></td><td>自动重试</td><td>25 / 39</td><td>Tavily → DeepSeek</td><td>8m 13s</td><td><span class="fd-badge fd-warning">部分降级</span></td></tr>
+</tbody></table></div></div>
+</section>
+<section class="fd-view" data-page="runs">
+<div class="fd-heading"><div><div class="fd-eyebrow">RUN HISTORY</div><h1>每日任务</h1><p class="fd-subtitle">查看每一次生成、降级、重试与云端发布记录</p></div><button class="fd-btn fd-btnprimary fd-runaction"><svg class="fd-icon"><use href="#fd-i-run"/></svg>手动补跑</button></div>
+<div class="fd-pagegrid"><div class="fd-panel"><div class="fd-panelhead"><h2>运行记录</h2><span class="fd-badge fd-neutral">最近 30 天</span></div>
+<div class="fd-runitem"><div class="fd-rundate">26<small>DEC</small></div><div class="fd-runbody"><div class="fd-tabtitle">今日自动任务 <span class="fd-badge fd-success">成功</span></div><div class="fd-tabsub">07:00 开始 · 28 个事件 · 43 个来源</div><div class="fd-runline"><span style="width:100%"></span></div></div><button class="fd-btn">详情</button></div>
+<div class="fd-runitem"><div class="fd-rundate">25<small>DEC</small></div><div class="fd-runbody"><div class="fd-tabtitle">每日自动任务 <span class="fd-badge fd-success">成功</span></div><div class="fd-tabsub">07:00 开始 · 22 个事件 · 35 个来源</div><div class="fd-runline"><span style="width:100%"></span></div></div><button class="fd-btn">详情</button></div>
+<div class="fd-runitem"><div class="fd-rundate">24<small>DEC</small></div><div class="fd-runbody"><div class="fd-tabtitle">每日自动任务 <span class="fd-badge fd-warning">降级完成</span></div><div class="fd-tabsub">07:00 开始 · 第 2 次尝试 · DeepSeek 接管 6 次搜索</div><div class="fd-runline"><span style="width:100%;background:#d59a3c"></span></div></div><button class="fd-btn">详情</button></div>
+<div class="fd-runitem"><div class="fd-rundate">23<small>DEC</small></div><div class="fd-runbody"><div class="fd-tabtitle">每日自动任务 <span class="fd-badge fd-success">成功</span></div><div class="fd-tabsub">07:00 开始 · 24 个事件 · 37 个来源</div><div class="fd-runline"><span style="width:100%"></span></div></div><button class="fd-btn">详情</button></div>
+</div>
+<div class="fd-panel"><div class="fd-panelhead"><h2>运行日志</h2><span class="fd-badge fd-success">#20261226-01</span></div><div class="fd-panelbody"><div class="fd-log"><div><span class="fd-logtime">07:00:02</span><span class="fd-logok">INFO</span> 拉取到 6 条待处理关注</div><div><span class="fd-logtime">07:00:04</span><span class="fd-logok">INFO</span> Tavily 当前额度可用</div><div><span class="fd-logtime">07:00:05</span><span class="fd-logok">INFO</span> AI 分类生成 5 个搜索计划</div><div><span class="fd-logtime">07:01:48</span><span class="fd-logok">INFO</span> ACG 分类完成搜索与候选筛选</div><div><span class="fd-logtime">07:02:41</span><span class="fd-logok">INFO</span> 正文抓取完成，41 / 43 成功</div><div><span class="fd-logtime">07:02:42</span><span class="fd-logwarn">WARN</span> 2 个来源无可用正文，保留摘要</div><div><span class="fd-logtime">07:05:36</span><span class="fd-logok">INFO</span> 28 个事件通过引用校验</div><div><span class="fd-logtime">07:06:20</span><span class="fd-logok">INFO</span> 云端草稿上传成功</div><div><span class="fd-logtime">07:06:22</span><span class="fd-logok">INFO</span> 版本发布及关注确认完成</div></div></div></div></div>
+</section>
+<section class="fd-view" data-page="topics">
+<div class="fd-heading"><div><div class="fd-eyebrow">TOPIC PROFILES</div><h1>新闻分类</h1><p class="fd-subtitle">管理检索范围、来源偏好和每一类内容的搜索预算</p></div><button class="fd-btn fd-btnprimary">新建分类</button></div>
+<div class="fd-topicgrid">
+<div class="fd-panel"><div class="fd-panelbody"><div class="fd-topichead"><div class="fd-topicicon">AI</div><div><h2>人工智能</h2><p class="fd-subtitle">每日 07:00 · 中文输出</p></div><span class="fd-badge fd-success" style="margin-left:auto">已启用</span></div><p class="fd-topicdesc">覆盖基础模型、AI 产品、开发工具、重要研究、行业与政策动态。英文来源与中文来源共同参与检索。</p><div class="fd-tags"><span class="fd-tag">大模型</span><span class="fd-tag">Agent</span><span class="fd-tag">开发工具</span><span class="fd-tag">研究论文</span><span class="fd-tag">行业政策</span></div><div style="margin-top:12px"><div class="fd-configrow"><span>每次查询上限</span><strong>5 组</strong></div><div class="fd-configrow"><span>入选事件上限</span><strong>12 条</strong></div><div class="fd-configrow"><span>正文抓取上限</span><strong>20 篇</strong></div></div></div></div>
+<div class="fd-panel"><div class="fd-panelbody"><div class="fd-topichead"><div class="fd-topicicon fd-acg">ACG</div><div><h2>ACG 动态</h2><p class="fd-subtitle">每日 07:00 · 中文输出</p></div><span class="fd-badge fd-success" style="margin-left:auto">已启用</span></div><p class="fd-topicdesc">关注动画、漫画、游戏作品与官方动态，优先官方公告和原始来源，必要时检索日文信息。</p><div class="fd-tags"><span class="fd-tag">动画</span><span class="fd-tag">漫画</span><span class="fd-tag">主机游戏</span><span class="fd-tag">官方活动</span><span class="fd-tag">发行消息</span></div><div style="margin-top:12px"><div class="fd-configrow"><span>每次查询上限</span><strong>5 组</strong></div><div class="fd-configrow"><span>入选事件上限</span><strong>12 条</strong></div><div class="fd-configrow"><span>正文抓取上限</span><strong>20 篇</strong></div></div></div></div>
+</div>
+<div class="fd-panel"><div class="fd-panelhead"><h2>公共调度规则</h2><button class="fd-btn">编辑规则</button></div><div class="fd-panelbody" style="display:grid;grid-template-columns:repeat(4,1fr);gap:18px"><div><div class="fd-tabsub">运行时间</div><div class="fd-tabtitle" style="margin-top:5px">每天 07:00</div></div><div><div class="fd-tabsub">时区</div><div class="fd-tabtitle" style="margin-top:5px">Asia/Shanghai</div></div><div><div class="fd-tabsub">最大回看</div><div class="fd-tabtitle" style="margin-top:5px">72 小时</div></div><div><div class="fd-tabsub">漏跑策略</div><div class="fd-tabtitle" style="margin-top:5px">启动后自动补跑</div></div></div></div>
+</section>
+<section class="fd-view" data-page="follows">
+<div class="fd-heading"><div><div class="fd-eyebrow">FOLLOW-UP QUEUE</div><h1>关注任务</h1><p class="fd-subtitle">从 Front-line 拉取的划词意图，以及每一次追踪结果</p></div><button class="fd-btn">立即同步关注项</button></div>
+<div class="fd-kpis"><div class="fd-kpi"><div class="fd-kpitop">今日待执行</div><div class="fd-kpivalue">2</div></div><div class="fd-kpi"><div class="fd-kpitop">持续关注中</div><div class="fd-kpivalue">8</div></div><div class="fd-kpi"><div class="fd-kpitop">今日有新进展</div><div class="fd-kpivalue">4</div></div><div class="fd-kpi"><div class="fd-kpitop">需要处理异常</div><div class="fd-kpivalue" style="color:var(--amber)">1</div></div></div>
+<div class="fd-panel"><div class="fd-panelhead"><h2>任务队列</h2><span class="fd-badge fd-neutral">至少一次投递 · 幂等确认</span></div><div class="fd-tablewrap"><table><thead><tr><th>关注内容</th><th>模式</th><th>目标日期</th><th>来源</th><th>执行状态</th><th>结果</th></tr></thead><tbody>
+<tr><td><div class="fd-tabtitle">“混合专家模型的路由稳定性”</div><div class="fd-tabsub">备注：重点看训练和推理阶段的差异</div></td><td><span class="fd-badge fd-info">持续关注</span></td><td>2026-12-26</td><td>AI / 新闻事件</td><td><span class="fd-badge fd-success">已完成</span></td><td>2 条新进展</td></tr>
+<tr><td><div class="fd-tabtitle">“《星轨回响》第二季制作决定”</div><div class="fd-tabsub">备注：关注staff与播出时间</div></td><td><span class="fd-badge fd-neutral">次日一次</span></td><td>2026-12-26</td><td>ACG / 新闻事件</td><td><span class="fd-badge fd-success">已完成</span></td><td>官方公告已补充</td></tr>
+<tr><td><div class="fd-tabtitle">“端侧小模型的 speculative decoding”</div><div class="fd-tabsub">备注：无</div></td><td><span class="fd-badge fd-info">持续关注</span></td><td>2026-12-26</td><td>AI / 新闻事件</td><td><span class="fd-badge fd-neutral">无更新</span></td><td>下次继续检查</td></tr>
+<tr><td><div class="fd-tabtitle">“独立游戏开发者的发行策略”</div><div class="fd-tabsub">备注：只看亚洲市场</div></td><td><span class="fd-badge fd-neutral">次日一次</span></td><td>2026-12-27</td><td>ACG / 详细内容</td><td><span class="fd-badge fd-warning">等待执行</span></td><td>—</td></tr>
+</tbody></table></div></div>
+</section>
+<section class="fd-view" data-page="sources">
+<div class="fd-heading"><div><div class="fd-eyebrow">SOURCE ARCHIVE</div><h1>来源归档</h1><p class="fd-subtitle">抓取正文仅保存在本地 NAS，用于核查、去重和重新生成</p></div><button class="fd-btn">导出索引</button></div>
+<div class="fd-filterbar"><div class="fd-search"><svg class="fd-icon"><use href="#fd-i-search"/></svg><input aria-label="搜索来源" placeholder="搜索标题、站点或 URL"></div><button class="fd-filter">全部分类</button><button class="fd-filter">全部提供方</button><button class="fd-filter">最近 7 天</button></div>
+<div class="fd-panel"><div class="fd-tablewrap"><table><thead><tr><th>来源标题</th><th>站点</th><th>分类</th><th>提供方</th><th>抓取时间</th><th>正文</th><th>引用状态</th></tr></thead><tbody>
+<tr><td><span class="fd-sourceurl">DeepSeek 发布新一代模型技术报告</span><div class="fd-tabsub">api-docs.deepseek.com/...</div></td><td>DeepSeek</td><td>AI</td><td>Tavily Extract</td><td>07:01:26</td><td>18.4 KB</td><td><span class="fd-badge fd-success">已引用</span></td></tr>
+<tr><td><span class="fd-sourceurl">开源 Agent 框架发布 2026 冬季版本</span><div class="fd-tabsub">github.com/example/...</div></td><td>GitHub</td><td>AI</td><td>Tavily Extract</td><td>07:01:41</td><td>9.2 KB</td><td><span class="fd-badge fd-success">已引用</span></td></tr>
+<tr><td><span class="fd-sourceurl">TV动画《星轨回响》第二季官方公告</span><div class="fd-tabsub">official-example.jp/news/...</div></td><td>Official</td><td>ACG</td><td>DeepSeek Fetch</td><td>07:02:08</td><td>6.8 KB</td><td><span class="fd-badge fd-success">已引用</span></td></tr>
+<tr><td><span class="fd-sourceurl">2026 冬季独立游戏 showcase 汇总</span><div class="fd-tabsub">games-example.com/...</div></td><td>Games</td><td>ACG</td><td>Tavily Search</td><td>07:02:33</td><td>仅摘要</td><td><span class="fd-badge fd-warning">正文缺失</span></td></tr>
+</tbody></table></div></div>
+</section>
+</main>
+</div>
+<div class="fd-toast" role="status"><svg class="fd-icon"><use href="#fd-i-info"/></svg>设计稿演示：手动运行将在这里进入确认流程</div>
+</div>
+<script>
+const fdTitles={dashboard:'今日概览',runs:'每日任务',topics:'新闻分类',follows:'关注任务',sources:'来源归档'};
+const fdViews=document.querySelectorAll('.fd-view');
+const fdButtons=document.querySelectorAll('[data-view]');
+function fdShow(view){fdViews.forEach(el=>el.classList.toggle('fd-active',el.dataset.page===view));document.querySelectorAll('.fd-nav button').forEach(el=>el.classList.toggle('fd-active',el.dataset.view===view));document.getElementById('fd-crumb').textContent=fdTitles[view];window.scrollTo({top:0,behavior:'smooth'});}
+fdButtons.forEach(btn=>btn.addEventListener('click',()=>fdShow(btn.dataset.view)));
+let fdTimer;
+document.querySelectorAll('.fd-runaction').forEach(btn=>btn.addEventListener('click',()=>{const toast=document.querySelector('.fd-toast');toast.classList.add('fd-show');clearTimeout(fdTimer);fdTimer=setTimeout(()=>toast.classList.remove('fd-show'),3200);}));
+</script>
+</body>
+</html>
