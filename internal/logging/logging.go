@@ -1,3 +1,5 @@
+// Package logging wires the application's slog loggers to logwriter, which
+// queues records and writes them to the console and to daily log files.
 package logging
 
 import (
@@ -5,81 +7,86 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/great-magician-01/logwriter"
 )
 
-type dailyWriter struct {
-	mu       sync.Mutex
-	baseDir  string
-	location *time.Location
-	date     string
-	file     *os.File
-}
-
-func (w *dailyWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	date := time.Now().In(w.location).Format("2006-01-02")
-	if w.file == nil || w.date != date {
-		if w.file != nil {
-			_ = w.file.Close()
-		}
-		dir := filepath.Join(w.baseDir, date)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return 0, err
-		}
-		f, err := os.OpenFile(filepath.Join(dir, "app.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return 0, err
-		}
-		w.file = f
-		w.date = date
-	}
-	return w.file.Write(p)
-}
-
-func (w *dailyWriter) Close() error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.file != nil {
-		err := w.file.Close()
-		w.file = nil
-		return err
-	}
-	return nil
-}
-
+// New returns a slog logger whose records are queued by logwriter and written
+// as JSON lines to the console and, when logDir is not empty, to
+// <logDir>/<YYYY-MM-DD>/app.log. The returned function drains the queue and
+// closes the log file; it is safe to call more than once and must run before
+// the process exits, because os.Exit skips deferred calls.
 func New(level, logDir string, loc *time.Location) (*slog.Logger, func(), error) {
-	var lvl slog.Level
-	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "debug":
-		lvl = slog.LevelDebug
-	case "warn", "warning":
-		lvl = slog.LevelWarn
-	case "error":
-		lvl = slog.LevelError
-	default:
-		lvl = slog.LevelInfo
+	return newLogger(level, logDir, loc, os.Stdout)
+}
+
+func newLogger(level, logDir string, loc *time.Location, console io.Writer) (*slog.Logger, func(), error) {
+	lvl := parseLevel(level)
+	cfg := logwriter.Config{
+		Level:     writerLevel(lvl),
+		Formatter: logwriter.FormatterFunc(formatJSON),
+		Console:   true,
+		OnError: func(err error) {
+			fmt.Fprintln(os.Stderr, "foundation: log writer:", err)
+		},
 	}
-	opts := &slog.HandlerOptions{Level: lvl}
-	var writers []io.Writer
-	writers = append(writers, os.Stdout)
-	var daily *dailyWriter
+	if console != nil {
+		cfg.ConsoleWriter = console
+	}
 	if strings.TrimSpace(logDir) != "" {
 		if err := os.MkdirAll(logDir, 0o755); err != nil {
 			return nil, nil, fmt.Errorf("create log directory: %w", err)
 		}
-		daily = &dailyWriter{baseDir: logDir, location: loc}
-		writers = append(writers, daily)
+		// DirectoryByDay keeps the existing layout: one directory per day
+		// holding app.log.
+		cfg.File = true
+		cfg.Directory = logDir
+		cfg.DirectoryByDay = true
+		cfg.FilePrefix = "app"
 	}
-	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(writers...), opts))
+	if zoneMismatch(loc) {
+		fmt.Fprintf(os.Stderr, "foundation: log directory dates follow the process time zone; set TZ=%s to match the configured timezone\n", loc)
+	}
+	lw, err := logwriter.New(cfg)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create log writer: %w", err)
+	}
+	logger := slog.New(&handler{lw: lw, level: lvl})
 	slog.SetDefault(logger)
-	closeFn := func() {}
-	if daily != nil {
-		closeFn = func() { _ = daily.Close() }
+	var once sync.Once
+	closeLogs := func() {
+		// Background errors already reached OnError; Close only drains the
+		// queue and closes the file.
+		once.Do(func() { _ = lw.Close() })
 	}
-	return logger, closeFn, nil
+	return logger, closeLogs, nil
+}
+
+func parseLevel(level string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// zoneMismatch reports whether loc differs from the process time zone at the
+// current instant. logwriter dates its directories with the process-local
+// date, so a mismatch moves the day boundary of the log files.
+func zoneMismatch(loc *time.Location) bool {
+	if loc == nil {
+		return false
+	}
+	now := time.Now()
+	_, localOffset := now.In(time.Local).Zone()
+	_, wantOffset := now.In(loc).Zone()
+	return localOffset != wantOffset
 }

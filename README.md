@@ -23,7 +23,7 @@ Foundation 是部署在本地 NAS 的个人新闻生产端，负责搜索、正�
 
 ## 技术栈
 
-- 后端：Go 1.25.5、Chi、`pgx/v5`、`golang-migrate`、`robfig/cron/v3`、`log/slog`。
+- 后端：Go 1.25.5、Chi、`pgx/v5`、`golang-migrate`、`robfig/cron/v3`、`log/slog` + [`logwriter`](https://github.com/great-magician-01/logwriter)。
 - 前端：React、TypeScript、Vite、React Router、TanStack Query、Tailwind CSS、Radix Dialog、Lucide、React Markdown + `rehype-sanitize`。
 - 数据库：外部 PostgreSQL（应用自动创建 `DB_SCHEMA` 并执行迁移；不管理数据库生命周期）。
 - 部署：Docker 多阶段构建，前端构建产物通过 Go `embed` 托管。
