@@ -1,5 +1,7 @@
 # Foundation
 
+[![CI](https://github.com/great-magician-01/foundation/actions/workflows/ci.yml/badge.svg)](https://github.com/great-magician-01/foundation/actions/workflows/ci.yml)
+
 Foundation 是部署在本地 NAS 的个人新闻生产端，负责搜索、正文抓取、AI 整理、本地归档、定时调度和向云端 Front-line 同步。整体设计见 [docs/news-system-solution.md](docs/news-system-solution.md)。
 
 ## 已实现能力
@@ -173,11 +175,12 @@ design/                早期 HTML 设计原型
 ## 测试与检查
 
 ```bash
-# Go 单元测试（不需要数据库）
+# Go 单元测试（不需要数据库；若本机未先构建前端，需先执行下方的 pnpm build 以生成 web/dist）
 go test ./...
 
 # 隔离 schema 的 PostgreSQL 集成测试（会创建并自动清理 foundation_it_* 临时 schema）
-FOUNDATION_DB_TESTS=1 go test -race ./internal/pipeline ./internal/store -v
+# 使用 -p 1 串行执行包，避免不同包同时运行时争抢数据库级运行锁
+FOUNDATION_DB_TESTS=1 go test -race -p 1 -v ./internal/httpapi ./internal/pipeline ./internal/store
 
 # 前端类型检查、单元测试与构建
 cd web
@@ -188,8 +191,16 @@ pnpm test
 Windows PowerShell 中设置环境变量：
 
 ```powershell
-$env:FOUNDATION_DB_TESTS='1'; go test -race ./internal/pipeline ./internal/store -v
+$env:FOUNDATION_DB_TESTS='1'; go test -race -p 1 -v ./internal/httpapi ./internal/pipeline ./internal/store
 ```
+
+### CI（GitHub Actions）
+
+`.github/workflows/ci.yml` 在推送到 `master`、发起 Pull Request 或手动触发（`workflow_dispatch`）时运行：
+
+- **Web**：安装锁定依赖，`pnpm build`（含 `tsc --noEmit`）与 `pnpm test`，并上传 `web/dist` 供 Go 任务嵌入。
+- **Go**：`gofmt` 检查、`go vet ./...`、无数据库单元测试（`-race`）、PostgreSQL 16 集成测试（串行 `-p 1`，断言无测试被 `SKIP`）与 Linux 二进制构建。
+- **Docker**：使用 Buildx 完整构建生产镜像（不推送），验证多阶段构建与 `Dockerfile` 可用性。
 
 ## 安全说明
 
