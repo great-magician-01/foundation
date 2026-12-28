@@ -16,7 +16,7 @@ Foundation：部署在本地 NAS 的个人新闻生产端（Go 后端内嵌 Reac
 ## Project layout
 
 - `cmd/foundation/` — 应用入口
-- `internal/ai/` — DeepSeek 模型客户端与提示词
+- `internal/ai/` — 基于 `callable` 的模型客户端与提示词（模型对话走 `callable.Client.Create`；DeepSeek 独立 Search/Fetch 仍在 `internal/provider/`）
 - `internal/cloud/` — Front-line 内部 API 客户端
 - `internal/config/` — 环境变量与配置校验（`.env` 由 godotenv 加载）
 - `internal/httpapi/` — 管理 API、中间件与静态资源托管
