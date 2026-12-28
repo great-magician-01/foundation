@@ -6,6 +6,7 @@ require (
 	github.com/go-chi/chi/v5 v5.2.3
 	github.com/golang-migrate/migrate/v4 v4.18.3
 	github.com/google/uuid v1.6.0
+	github.com/great-magician-01/logwriter v1.3.0
 	github.com/jackc/pgx/v5 v5.14.0
 	github.com/joho/godotenv v1.5.1
 	github.com/robfig/cron/v3 v3.0.0

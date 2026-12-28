@@ -41,6 +41,7 @@ func main() {
 	defer stop()
 	if err := run(ctx, cfg, logger); err != nil {
 		logger.Error("foundation stopped with error", "error", err.Error())
+		closeLogs() // os.Exit skips deferred calls; flush the queued records first
 		os.Exit(1)
 	}
 }
