@@ -122,15 +122,25 @@ func TestMigrationFromV2ToV3BackfillsWithIsolatedSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Upgrade to v3 via production Store.Migrate (runs migrations 3 on the existing schema + rows).
+	// Upgrade to latest via production Store.Migrate (runs migrations 3 and 4 on the existing schema + rows).
 	if err := st.Migrate(ctx); err != nil {
-		t.Fatalf("upgrade Migrate to v3 failed: %v", err)
+		t.Fatalf("upgrade Migrate to latest failed: %v", err)
 	}
 
 	var migVersion int
 	var dirty bool
-	if err := st.pool.QueryRow(ctx, `SELECT version, dirty FROM schema_migrations`).Scan(&migVersion, &dirty); err != nil || migVersion != 3 || dirty {
-		t.Fatalf("schema_migrations = version %d dirty %v err=%v, want 3/false", migVersion, dirty, err)
+	if err := st.pool.QueryRow(ctx, `SELECT version, dirty FROM schema_migrations`).Scan(&migVersion, &dirty); err != nil || migVersion != 4 || dirty {
+		t.Fatalf("schema_migrations = version %d dirty %v err=%v, want 4/false", migVersion, dirty, err)
+	}
+	var hasScopeTable bool
+	if err := st.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'run_search_scopes')`).Scan(&hasScopeTable); err != nil || !hasScopeTable {
+		t.Fatalf("expected run_search_scopes table after v4 migration, got %v err=%v", hasScopeTable, err)
+	}
+	for _, tc := range []struct{ table, col string }{{"categories", "search_topic"}, {"categories", "preferred_domains"}, {"run_candidates", "rrf_score"}} {
+		var exists bool
+		if err := st.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2)`, tc.table, tc.col).Scan(&exists); err != nil || !exists {
+			t.Fatalf("expected v4 column %s.%s to exist, got %v err=%v", tc.table, tc.col, exists, err)
+		}
 	}
 	var linked bool
 	if err := st.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM run_follow_tasks WHERE run_id = $1::uuid AND follow_run_id = 'legacy-fr-1')`, legacyRunID).Scan(&linked); err != nil || !linked {

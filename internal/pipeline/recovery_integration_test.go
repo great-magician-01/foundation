@@ -452,10 +452,8 @@ func TestFailedGenerationRetriedOnResumeWithIsolatedSchema(t *testing.T) {
 		case "/chat/completions":
 			body, _ := io.ReadAll(r.Body)
 			var req struct {
-				Messages []struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
-				} `json:"messages"`
+				Tools    []map[string]any `json:"tools"`
+				Messages []fakeChatMsg    `json:"messages"`
 			}
 			_ = json.Unmarshal(body, &req)
 			sys, user := "", ""
@@ -467,27 +465,59 @@ func TestFailedGenerationRetriedOnResumeWithIsolatedSchema(t *testing.T) {
 					user += m.Content
 				}
 			}
-			if strings.Contains(sys, "研究助理") || strings.Contains(user, "\"queries\"") && strings.Contains(user, "查询词") {
-				writeChat(w, `{"queries":["测试新闻查询一 `+editionDate+`","测试新闻查询二 `+editionDate+`"]}`)
-				return
-			}
-			if strings.Contains(user, "目标分类：ACG 动态") {
-				mu.Lock()
-				acgGenCalls++
-				fail := acgFail
-				mu.Unlock()
-				if fail {
-					writeChat(w, "抱歉，这里不是 JSON 内容。")
+			if len(req.Tools) > 0 {
+				if hasToolResultMessage(req.Messages) {
+					writeChat(w, "分类检索完成")
 					return
 				}
-				writeChat(w, `{"brief_markdown":"ACG 简报 [S1]","items":[{"title":"ACG 恢复事件","summary":"ACG 摘要","detail_markdown":"ACG 详情 [S1]","event_key":"acg-recovered","importance":3,"sources":["S1"]}]}`)
+				q := "测试AI检索查询"
+				if strings.Contains(user, "分类：ACG 动态") {
+					q = "测试ACG检索查询"
+				}
+				argsB, _ := json.Marshal(map[string]any{"query": q, "language": "zh"})
+				writeFakeToolCalls(w, []map[string]any{fakeFunctionCall("call_rec_search", "search_web", string(argsB))})
 				return
 			}
-			if strings.Contains(user, "目标分类：") {
+			if strings.Contains(user, "【候选卡片】") {
+				if strings.Contains(user, "目标分类：ACG 动态") {
+					mu.Lock()
+					acgGenCalls++
+					fail := acgFail
+					mu.Unlock()
+					if fail {
+						writeChat(w, "抱歉，这里不是 JSON 内容。")
+						return
+					}
+					writeChat(w, `{"brief_markdown":"ACG 简报 [S1]","events":[{"title":"ACG 恢复事件","summary":"ACG 摘要","event_key":"acg-recovered","importance":3,"sources":["S1"]}]}`)
+					return
+				}
 				mu.Lock()
 				aiGenCalls++
 				mu.Unlock()
-				writeChat(w, `{"brief_markdown":"AI 简报 [S1]","items":[{"title":"AI 正常事件","summary":"AI 摘要","detail_markdown":"AI 详情 [S1]","event_key":"ai-normal","importance":3,"sources":["S1"]}]}`)
+				writeChat(w, `{"brief_markdown":"AI 简报 [S1]","events":[{"title":"AI 正常事件","summary":"AI 摘要","event_key":"ai-normal","importance":3,"sources":["S1"]}]}`)
+				return
+			}
+			if strings.Contains(user, "【本次需要整理的事件】") {
+				if strings.Contains(user, "目标分类：ACG 动态") {
+					mu.Lock()
+					acgGenCalls++
+					fail := acgFail
+					mu.Unlock()
+					if fail {
+						writeChat(w, "抱歉，这里也不是 JSON。")
+						return
+					}
+					writeChat(w, fakeDetailItemsJSON(user, "ACG 恢复事件"))
+					return
+				}
+				mu.Lock()
+				aiGenCalls++
+				mu.Unlock()
+				writeChat(w, fakeDetailItemsJSON(user, "AI 正常事件"))
+				return
+			}
+			if strings.Contains(sys, "研究助理") || strings.Contains(user, "\"queries\"") && strings.Contains(user, "查询词") {
+				writeChat(w, `{"queries":["测试新闻查询一 `+editionDate+`","测试新闻查询二 `+editionDate+`"]}`)
 				return
 			}
 			http.Error(w, "unexpected chat prompt", http.StatusBadRequest)

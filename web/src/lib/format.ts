@@ -219,3 +219,22 @@ export function nextRunLabel(nextRunAt?: string, timeZone?: string): string {
   if (Number.isNaN(dt.getTime())) return '—'
   return new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false, ...(timeZone ? { timeZone } : {}) }).format(dt)
 }
+
+export function plannerModeLabel(mode: string): string {
+  switch (mode) {
+    case 'agent': return 'AI 工具自主检索'
+    case 'fallback': return '模板兜底（工具循环未成功）'
+    case 'fallback_no_ai_key': return '模板兜底（未配模型 Key）'
+    case 'static': return '静态计划查询'
+    case 'follow_static': return '关注静态查询'
+    default: return mode || '—'
+  }
+}
+
+export function searchTopicLabel(topic: string): string {
+  switch (topic) {
+    case 'news': return '仅 news 快讯'
+    case 'general': return '仅 general 全网'
+    default: return '混合（news + general）'
+  }
+}

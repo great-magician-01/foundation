@@ -14,12 +14,20 @@ import (
 type DeepSeekSearchClient struct {
 	http     HTTPClient
 	recorder CallRecorder
+	loc      *time.Location
 }
 
 func NewDeepSeekSearchClient(baseURL, apiKey string, timeout time.Duration, recorder CallRecorder) *DeepSeekSearchClient {
 	return &DeepSeekSearchClient{
 		http:     HTTPClient{BaseURL: baseURL, APIKey: apiKey, Client: newHTTPClient(timeout), Provider: "deepseek"},
 		recorder: recorder,
+		loc:      time.Local,
+	}
+}
+
+func (c *DeepSeekSearchClient) SetLocation(loc *time.Location) {
+	if loc != nil {
+		c.loc = loc
 	}
 }
 
@@ -27,7 +35,10 @@ func (c *DeepSeekSearchClient) Name() string { return "deepseek" }
 
 func (c *DeepSeekSearchClient) Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 	start := time.Now()
-	payload := map[string]any{"query": req.Query, "count": req.MaxResults, "need_content": false}
+	payload := map[string]any{"type": "text", "query": buildDeepSeekWireQuery(req), "count": clampInt(req.MaxResults, 1, 50, 10), "need_content": false}
+	if goal := strings.TrimSpace(req.Goal); goal != "" {
+		payload["ori_question"] = textclean.TruncateRunes(goal, 300)
+	}
 	reqPayload, _ := json.Marshal(payload)
 	res, err := c.http.do(ctx, "POST", "/v1/tools/search", payload)
 	if err != nil {
@@ -66,7 +77,7 @@ func (c *DeepSeekSearchClient) Search(ctx context.Context, req SearchRequest) (S
 		}
 		item := SearchResult{Title: r.Title, URL: r.URL, Snippet: r.Snippet, Summary: firstNonEmpty(r.Summary, r.Snippet), SiteName: r.SiteName, Score: r.RerankScore, Authority: r.Authority, Raw: raw}
 		if r.Date != nil {
-			item.PublishedAt = parsePublished(*r.Date)
+			item.PublishedAt = parsePublishedInLoc(*r.Date, c.loc)
 		}
 		out.Results = append(out.Results, item)
 	}

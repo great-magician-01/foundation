@@ -87,7 +87,8 @@ func TestPipelineEndToEndWithIsolatedSchema(t *testing.T) {
 		case "/chat/completions":
 			modelCalls++
 			var req struct {
-				Messages []struct{ Role, Content string } `json:"messages"`
+				Tools    []map[string]any `json:"tools"`
+				Messages []fakeChatMsg    `json:"messages"`
 			}
 			body, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(body, &req)
@@ -96,6 +97,22 @@ func TestPipelineEndToEndWithIsolatedSchema(t *testing.T) {
 				if m.Role == "user" {
 					user = m.Content
 				}
+			}
+			if len(req.Tools) > 0 {
+				if hasToolResultMessage(req.Messages) {
+					writeFakeChatText(w, "已完成中英文及多方向检索覆盖。")
+					return
+				}
+				writeFakeToolCalls(w, []map[string]any{fakeFunctionCall("call_e2e_1", "search_web", `{"query":"测试新闻与官方动态","language":"zh"}`)})
+				return
+			}
+			if strings.Contains(user, "【候选卡片】") {
+				writeFakeChatText(w, `{"brief_markdown":"今日分类简报 [S1]","events":[{"title":"测试新闻事件","summary":"测试摘要","event_key":"test-event","importance":3,"sources":["S1"]}]}`)
+				return
+			}
+			if strings.Contains(user, "【本次需要整理的事件】") {
+				writeFakeChatText(w, fakeDetailItemsJSON(user, "测试新闻事件"))
+				return
 			}
 			var content string
 			switch {
@@ -106,7 +123,7 @@ func TestPipelineEndToEndWithIsolatedSchema(t *testing.T) {
 			default:
 				content = `{"brief_markdown":"今日分类简报 [S1]","items":[{"title":"测试新闻事件","summary":"测试摘要","detail_markdown":"测试详细整理 [S1]","event_key":"test-event","importance":3,"sources":["S1"]}]}`
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]any{"content": content}, "finish_reason": "stop"}}, "usage": map[string]any{"total_tokens": 42}})
+			writeFakeChatText(w, content)
 		default:
 			http.NotFound(w, r)
 		}

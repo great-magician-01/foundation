@@ -101,16 +101,13 @@ func StripNUL(s string) string {
 	return textclean.Clean(s)
 }
 
-func withinLookbackWindow(publishedAt *time.Time, editionDate string, lookbackHours int, loc *time.Location, now time.Time) bool {
-	if publishedAt == nil {
-		return true
-	}
+func lookbackWindowBounds(editionDate string, lookbackHours int, loc *time.Location, now time.Time) (time.Time, time.Time, bool) {
 	if loc == nil {
 		loc = time.Local
 	}
 	date, err := time.ParseInLocation("2006-01-02", editionDate, loc)
 	if err != nil {
-		return true
+		return time.Time{}, time.Time{}, false
 	}
 	endOfDay := date.AddDate(0, 0, 1)
 	windowEnd := endOfDay
@@ -121,8 +118,34 @@ func withinLookbackWindow(publishedAt *time.Time, editionDate string, lookbackHo
 		lookbackHours = 72
 	}
 	windowStart := windowEnd.Add(-time.Duration(lookbackHours) * time.Hour)
-	p := publishedAt.In(loc)
+	return windowStart, windowEnd, true
+}
+
+func lookbackWindowStrings(editionDate string, lookbackHours int, loc *time.Location, now time.Time) (string, string) {
+	start, end, ok := lookbackWindowBounds(editionDate, lookbackHours, loc, now)
+	if !ok {
+		return "", ""
+	}
+	return start.In(locOrLocal(loc)).Format(time.RFC3339), end.In(locOrLocal(loc)).Format(time.RFC3339)
+}
+
+func withinLookbackWindow(publishedAt *time.Time, editionDate string, lookbackHours int, loc *time.Location, now time.Time) bool {
+	if publishedAt == nil {
+		return true
+	}
+	windowStart, windowEnd, ok := lookbackWindowBounds(editionDate, lookbackHours, loc, now)
+	if !ok {
+		return true
+	}
+	p := publishedAt.In(locOrLocal(loc))
 	return !p.Before(windowStart) && !p.After(windowEnd)
+}
+
+func locOrLocal(loc *time.Location) *time.Location {
+	if loc == nil {
+		return time.Local
+	}
+	return loc
 }
 
 func SanitizeCitations(markdown string, allowed map[string]bool) string {
@@ -305,15 +328,24 @@ func SummaryFromMarkdown(markdown string, maxRunes int) string {
 func rankCandidates(items []model.Candidate) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		sa, sb := -1.0, -1.0
-		if a.Score != nil {
-			sa = *a.Score
+		if a.RRFScore != b.RRFScore {
+			return a.RRFScore > b.RRFScore
 		}
-		if b.Score != nil {
-			sb = *b.Score
-		}
-		if sa != sb {
-			return sa > sb
+		if a.RRFScore != 0 || b.RRFScore != 0 {
+			if a.HitCount != b.HitCount {
+				return a.HitCount > b.HitCount
+			}
+		} else {
+			sa, sb := -1.0, -1.0
+			if a.Score != nil {
+				sa = *a.Score
+			}
+			if b.Score != nil {
+				sb = *b.Score
+			}
+			if sa != sb {
+				return sa > sb
+			}
 		}
 		aa, ab := -1, -1
 		if a.Authority != nil {
@@ -333,4 +365,98 @@ func rankCandidates(items []model.Candidate) {
 		}
 		return a.ID < b.ID
 	})
+}
+
+func NormalizeDomainInput(raw string) (string, bool) {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	if d == "" {
+		return "", false
+	}
+	if strings.Contains(d, "://") {
+		if u, err := url.Parse(d); err == nil && u.Hostname() != "" {
+			d = u.Hostname()
+		}
+	}
+	d = strings.TrimPrefix(d, "*.")
+	if idx := strings.IndexAny(d, "/?#"); idx >= 0 {
+		d = d[:idx]
+	}
+	if idx := strings.IndexByte(d, ':'); idx >= 0 {
+		d = d[:idx]
+	}
+	d = strings.TrimSuffix(strings.TrimSpace(d), ".")
+	if len(d) < 3 || len(d) > 253 || !strings.Contains(d, ".") {
+		return "", false
+	}
+	for _, r := range d {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			continue
+		}
+		return "", false
+	}
+	if strings.HasPrefix(d, ".") || strings.Contains(d, "..") {
+		return "", false
+	}
+	return d, true
+}
+
+func CleanDomainInputs(in []string, maxItems int) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, raw := range in {
+		d, ok := NormalizeDomainInput(raw)
+		if !ok || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+		if maxItems > 0 && len(out) >= maxItems {
+			break
+		}
+	}
+	return out
+}
+
+func DomainMatches(host, domain string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	h = strings.TrimPrefix(h, "www.")
+	d = strings.TrimPrefix(d, "www.")
+	if h == "" || d == "" {
+		return false
+	}
+	return h == d || strings.HasSuffix(h, "."+d)
+}
+
+func hostMatchesAnyDomain(host string, domains []string) bool {
+	if len(domains) == 0 {
+		return false
+	}
+	for _, d := range domains {
+		if DomainMatches(host, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExcludedDomainURL(rawURL string, excludeDomains []string) bool {
+	if len(excludeDomains) == 0 {
+		return false
+	}
+	return hostMatchesAnyDomain(HostFromURL(rawURL), excludeDomains)
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

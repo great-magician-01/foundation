@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/great-magician-01/foundation/internal/model"
@@ -16,12 +17,20 @@ import (
 type TavilyClient struct {
 	http     HTTPClient
 	recorder CallRecorder
+	loc      *time.Location
 }
 
 func NewTavilyClient(baseURL, apiKey string, timeout time.Duration, recorder CallRecorder) *TavilyClient {
 	return &TavilyClient{
 		http:     HTTPClient{BaseURL: baseURL, APIKey: apiKey, Client: &http.Client{Timeout: timeout}, Provider: "tavily"},
 		recorder: recorder,
+		loc:      time.Local,
+	}
+}
+
+func (c *TavilyClient) SetLocation(loc *time.Location) {
+	if loc != nil {
+		c.loc = loc
 	}
 }
 
@@ -84,12 +93,35 @@ func (c *TavilyClient) Usage(ctx context.Context, runID string) (*model.Provider
 
 func (c *TavilyClient) Search(ctx context.Context, req SearchRequest) (SearchResponse, error) {
 	start := time.Now()
+	topic := "general"
+	if req.Topic == "news" {
+		topic = "news"
+	}
 	payload := map[string]any{
-		"query":          req.Query,
-		"max_results":    req.MaxResults,
-		"search_depth":   "basic",
-		"topic":          "general",
-		"include_answer": false,
+		"query":                  req.Query,
+		"max_results":            clampInt(req.MaxResults, 1, 20, 10),
+		"search_depth":           "basic",
+		"topic":                  topic,
+		"include_answer":         false,
+		"include_published_date": true,
+	}
+	if validDateParam(req.StartDate) {
+		payload["start_date"] = req.StartDate
+	}
+	if validDateParam(req.EndDate) {
+		payload["end_date"] = req.EndDate
+	}
+	if lang := normalizeTavilyLanguage(req.Language); lang != "" {
+		payload["language"] = lang
+	}
+	if inc := cleanDomainList(req.IncludeDomains, 300); len(inc) > 0 {
+		payload["include_domains"] = inc
+		if req.DomainMode == "prefer" {
+			payload["include_domains_mode"] = "prefer"
+		}
+	}
+	if excl := cleanDomainList(req.ExcludeDomains, 150); len(excl) > 0 {
+		payload["exclude_domains"] = excl
 	}
 	reqPayload, _ := json.Marshal(payload)
 	res, err := c.http.do(ctx, "POST", "/search", payload)
@@ -125,7 +157,7 @@ func (c *TavilyClient) Search(ctx context.Context, req SearchRequest) (SearchRes
 			continue
 		}
 		item := SearchResult{Title: r.Title, URL: r.URL, Snippet: r.Content, Summary: firstNonEmpty(r.Content, r.RawContent), Score: r.Score, Raw: raw}
-		if t := parsePublished(r.PublishedDate); t != nil {
+		if t := parsePublishedInLoc(r.PublishedDate, c.loc); t != nil {
 			item.PublishedAt = t
 		}
 		out.Results = append(out.Results, item)
@@ -189,12 +221,33 @@ func (c *TavilyClient) Extract(ctx context.Context, req FetchRequest) (FetchResp
 }
 
 func parsePublished(raw string) *time.Time {
-	if raw == "" {
+	return parsePublishedInLoc(raw, time.Local)
+}
+
+func parsePublishedInLoc(raw string, loc *time.Location) *time.Time {
+	s := strings.TrimSpace(raw)
+	if s == "" {
 		return nil
 	}
-	layouts := []string{time.RFC3339, time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02"}
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, raw); err == nil {
+	if loc == nil {
+		loc = time.Local
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return &t
+	}
+	if t, err := time.Parse(time.RFC1123Z, s); err == nil {
+		return &t
+	}
+	if t, err := http.ParseTime(s); err == nil {
+		return &t
+	}
+	for _, layout := range []string{time.RFC1123, "2006-01-02T15:04:05Z0700", "2006-01-02 15:04:05 -0700"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return &t
+		}
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
 			return &t
 		}
 	}
