@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -464,5 +465,328 @@ func TestParseChatErrorMessageUTF8Boundary(t *testing.T) {
 	apiErr := parseChatError(400, "", body, "plan_queries")
 	if !utf8.ValidString(apiErr.Message) || !utf8.ValidString(apiErr.Error()) || len(apiErr.Message) > 500 {
 		t.Fatalf("parseChatError produced invalid UTF-8: %q", apiErr.Message)
+	}
+}
+
+func TestPlanQueriesRequestContract(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer contract-secret" {
+			t.Errorf("Authorization = %q", got)
+		}
+		if got := r.Header.Get("User-Agent"); got != "foundation-news/1.0" {
+			t.Errorf("User-Agent = %q", got)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		if body["model"] != "deepseek-chat" || body["temperature"] != 0.2 || body["max_tokens"] != float64(1200) {
+			t.Errorf("unexpected sampling/model fields: %v", body)
+		}
+		format, _ := body["response_format"].(map[string]any)
+		if format == nil || format["type"] != "json_object" {
+			t.Errorf("response_format = %v, want json_object", body["response_format"])
+		}
+		if body["stream"] == true || body["tools"] != nil {
+			t.Errorf("unexpected stream or tools fields: %v", body)
+		}
+		messages, _ := body["messages"].([]any)
+		if len(messages) != 2 {
+			t.Fatalf("messages length = %d, want 2", len(messages))
+		}
+		first, _ := messages[0].(map[string]any)
+		second, _ := messages[1].(map[string]any)
+		if first["role"] != "system" || second["role"] != "user" {
+			t.Errorf("unexpected roles: %v %v", first["role"], second["role"])
+		}
+		if _, ok := first["content"].(string); !ok {
+			t.Errorf("system content should be plain string: %T", first["content"])
+		}
+		_ = json.NewEncoder(w).Encode(chatCompletionBody(`{"queries":["callable"]}`, "stop", 77))
+	}))
+	defer server.Close()
+
+	rec := &aiRecorder{}
+	client := NewClient(server.URL+"/v1/", "contract-secret", "deepseek-chat", 5*time.Second, rec)
+	queries, err := client.PlanQueries(context.Background(), QueryPlanInput{RunID: "run-contract", CategoryName: "科技", MaxQueries: 2})
+	if err != nil || len(queries) != 1 || queries[0] != "callable" {
+		t.Fatalf("PlanQueries: queries=%v err=%v", queries, err)
+	}
+	if len(rec.calls) != 1 {
+		t.Fatalf("recorded %d calls, want 1", len(rec.calls))
+	}
+	call := rec.calls[0]
+	if !call.Success || call.Units != 77 || call.Operation != "plan_queries" || call.HTTPStatus != 200 || call.Model != "deepseek-chat" {
+		t.Fatalf("unexpected recorded call: %+v", call)
+	}
+	if !json.Valid(call.RequestPayload) || !json.Valid(call.ResponsePayload) || strings.Contains(string(call.RequestPayload), "contract-secret") {
+		t.Fatalf("invalid or leaked payload: req=%s resp=%s", call.RequestPayload, call.ResponsePayload)
+	}
+}
+
+func TestSetAPIKeyUpdatesBearerOnSubsequentCalls(t *testing.T) {
+	var mu sync.Mutex
+	var headers []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers = append(headers, r.Header.Get("Authorization"))
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(chatCompletionBody(`{"queries":["ok"]}`, "stop", 10))
+	}))
+	defer server.Close()
+
+	rec := &aiRecorder{}
+	client := NewClient(server.URL, "first-key", "deepseek-chat", 5*time.Second, rec)
+	if _, err := client.PlanQueries(context.Background(), QueryPlanInput{MaxQueries: 1}); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	client.SetAPIKey(" second-key ")
+	if _, err := client.PlanQueries(context.Background(), QueryPlanInput{MaxQueries: 1}); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	mu.Lock()
+	gotHeaders := append([]string(nil), headers...)
+	mu.Unlock()
+	if len(gotHeaders) != 2 || gotHeaders[0] != "Bearer first-key" || gotHeaders[1] != "Bearer second-key" {
+		t.Fatalf("unexpected Authorization headers: %v", gotHeaders)
+	}
+
+	client.SetAPIKey("")
+	if client.Enabled() {
+		t.Fatalf("client should be disabled after clearing key")
+	}
+	if _, err := client.PlanQueries(context.Background(), QueryPlanInput{MaxQueries: 1}); err == nil || !strings.Contains(err.Error(), "DEEPSEEK_API_KEY is not configured") {
+		t.Fatalf("expected missing key error, got %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(headers) != 2 || len(rec.calls) != 2 {
+		t.Fatalf("missing-key call should not hit HTTP or recorder: headers=%d calls=%d", len(headers), len(rec.calls))
+	}
+}
+
+func TestConcurrentSetAPIKeyAndPlanQueries(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer token-") {
+			t.Errorf("unexpected Authorization header: %q", r.Header.Get("Authorization"))
+		}
+		_ = json.NewEncoder(w).Encode(chatCompletionBody(`{"queries":["q"]}`, "stop", 3))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "token-initial", "deepseek-chat", 5*time.Second, nil)
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	for i := 0; i < 4; i++ {
+		id := i
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				client.SetAPIKey(fmt.Sprintf(" token-%d-%d ", id, j))
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				if _, err := client.PlanQueries(context.Background(), QueryPlanInput{MaxQueries: 1}); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent PlanQueries failed: %v", err)
+	}
+}
+
+func TestChatHTTPStatusRetryAndQuotaBranches(t *testing.T) {
+	t.Run("408 retries then succeeds", func(t *testing.T) {
+		httpCalls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls++
+			if httpCalls == 1 {
+				w.WriteHeader(http.StatusRequestTimeout)
+				_, _ = w.Write([]byte(`{"error":{"message":"slow down","code":"request_timeout"}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(chatCompletionBody(`{"queries":["after-408"]}`, "stop", 21))
+		}))
+		defer server.Close()
+
+		rec := &aiRecorder{}
+		client := NewClient(server.URL, "k", "deepseek-chat", 5*time.Second, rec)
+		queries, err := client.PlanQueries(context.Background(), QueryPlanInput{MaxQueries: 1})
+		if err != nil || len(queries) != 1 || queries[0] != "after-408" {
+			t.Fatalf("queries=%v err=%v", queries, err)
+		}
+		if httpCalls != 2 || len(rec.calls) != 2 || rec.calls[0].Success || rec.calls[0].HTTPStatus != 408 || rec.calls[0].ErrorCode != "request_timeout" || !rec.calls[1].Success {
+			t.Fatalf("httpCalls=%d records=%+v", httpCalls, rec.calls)
+		}
+	})
+
+	t.Run("402 quota is not retried", func(t *testing.T) {
+		httpCalls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls++
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"error":{"message":"insufficient balance","code":"insufficient_quota"}}`))
+		}))
+		defer server.Close()
+
+		rec := &aiRecorder{}
+		client := NewClient(server.URL, "k", "deepseek-chat", 5*time.Second, rec)
+		_, err := client.PlanQueries(context.Background(), QueryPlanInput{RunID: "run-402", MaxQueries: 1})
+		apiErr, ok := provider.AsAPIError(err)
+		if !ok || apiErr.HTTPStatus != 402 || !apiErr.Quota || apiErr.Retryable {
+			t.Fatalf("expected quota APIError, got %v", err)
+		}
+		if httpCalls != 1 || len(rec.calls) != 1 || rec.calls[0].Success || rec.calls[0].HTTPStatus != 402 {
+			t.Fatalf("httpCalls=%d records=%+v", httpCalls, rec.calls)
+		}
+	})
+}
+
+func TestTotalTokensFallsBackToPromptAndCompletion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"content": `{"queries":["q"]}`}, "finish_reason": "stop"}},
+			"usage":   map[string]any{"prompt_tokens": 40, "completion_tokens": 12},
+		})
+	}))
+	defer server.Close()
+
+	rec := &aiRecorder{}
+	client := NewClient(server.URL, "k", "deepseek-chat", 5*time.Second, rec)
+	if _, err := client.PlanQueries(context.Background(), QueryPlanInput{MaxQueries: 1}); err != nil {
+		t.Fatalf("PlanQueries: %v", err)
+	}
+	if len(rec.calls) != 1 || rec.calls[0].Units != 52 {
+		t.Fatalf("expected Units=52 fallback, got %+v", rec.calls)
+	}
+}
+
+func TestRunToolLoopWithCallableRoundTripsToolCallsAndReasoning(t *testing.T) {
+	type wireMessage struct {
+		Role             string `json:"role"`
+		Content          any    `json:"content"`
+		ReasoningContent string `json:"reasoning_content"`
+		ToolCallID       string `json:"tool_call_id"`
+		ToolCalls        []struct {
+			ID       string `json:"id"`
+			Type     string `json:"type"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		} `json:"tool_calls"`
+	}
+	type wireRequest struct {
+		Model          string           `json:"model"`
+		Messages       []wireMessage    `json:"messages"`
+		Tools          []map[string]any `json:"tools"`
+		ResponseFormat map[string]any   `json:"response_format"`
+	}
+	var mu sync.Mutex
+	var requests []wireRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req wireRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		mu.Lock()
+		requests = append(requests, req)
+		round := len(requests)
+		mu.Unlock()
+		if round == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"message": map[string]any{
+						"role":              "assistant",
+						"content":           nil,
+						"reasoning_content": "先查一下",
+						"tool_calls": []map[string]any{{
+							"id": "call_1", "type": "function",
+							"function": map[string]any{"name": "search_web", "arguments": `{"query":"callable"}`},
+						}},
+					},
+					"finish_reason": "tool_calls",
+				}},
+				"usage": map[string]any{"total_tokens": 15},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(chatCompletionBody("最终总结", "stop", 9))
+	}))
+	defer server.Close()
+
+	rec := &aiRecorder{}
+	client := NewClient(server.URL, "tool-key", "deepseek-chat", 5*time.Second, rec)
+	var gotArgs string
+	res, err := client.RunToolLoop(context.Background(), ToolLoopInput{
+		RunID: "run-tools", Operation: "agent_search_tool", System: "sys", User: "user",
+		Tools: []ToolSpec{simpleToolSpec("search_web")},
+	}, func(ctx context.Context, call ToolCall) (string, error) {
+		gotArgs = call.Function.Name + ":" + call.Function.Arguments
+		return "RESULT:callable", nil
+	})
+	if err != nil {
+		t.Fatalf("RunToolLoop: %v", err)
+	}
+	if res.Rounds != 2 || res.ExecutedCalls != 1 || res.FinalContent != "最终总结" {
+		t.Fatalf("unexpected loop result: %+v", res)
+	}
+	if gotArgs != `search_web:{"query":"callable"}` {
+		t.Fatalf("unexpected tool call: %q", gotArgs)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 2 {
+		t.Fatalf("recorded %d requests, want 2", len(requests))
+	}
+	first := requests[0]
+	if first.Model != "deepseek-chat" || len(first.Tools) != 1 || first.ResponseFormat != nil {
+		t.Fatalf("unexpected first request envelope: %+v", first)
+	}
+	fn, _ := first.Tools[0]["function"].(map[string]any)
+	if first.Tools[0]["type"] != "function" || fn["name"] != "search_web" {
+		t.Fatalf("unexpected tools payload: %+v", first.Tools)
+	}
+	second := requests[1]
+	var assistant, toolMsg *wireMessage
+	for i := range second.Messages {
+		switch second.Messages[i].Role {
+		case "assistant":
+			assistant = &second.Messages[i]
+		case "tool":
+			toolMsg = &second.Messages[i]
+		}
+	}
+	if assistant == nil || toolMsg == nil {
+		t.Fatalf("second request missing assistant/tool messages: %+v", second.Messages)
+	}
+	if assistant.ReasoningContent != "先查一下" || len(assistant.ToolCalls) != 1 || assistant.ToolCalls[0].ID != "call_1" || assistant.ToolCalls[0].Function.Name != "search_web" || assistant.ToolCalls[0].Function.Arguments != `{"query":"callable"}` {
+		t.Fatalf("assistant tool_calls/reasoning not round-tripped: %+v", assistant)
+	}
+	toolContent, _ := toolMsg.Content.(string)
+	if toolMsg.ToolCallID != "call_1" || !strings.Contains(toolContent, "RESULT:callable") {
+		t.Fatalf("tool result message not paired: %+v", toolMsg)
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if len(rec.calls) != 2 || !rec.calls[0].Success || rec.calls[0].Units != 15 || !rec.calls[1].Success || rec.calls[1].Units != 9 {
+		t.Fatalf("unexpected recorded calls: %+v", rec.calls)
+	}
+	if rec.calls[0].Operation != "agent_search_tool" || rec.calls[0].RunID != "run-tools" {
+		t.Fatalf("unexpected recorded metadata: %+v", rec.calls[0])
+	}
+	if strings.Contains(string(rec.calls[1].RequestPayload), "tool-key") {
+		t.Fatalf("api key leaked into recorded request payload")
 	}
 }
